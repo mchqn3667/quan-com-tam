@@ -361,65 +361,274 @@ export function getActivePeakPeriod(totalMinutes: number): string | null {
   return null;
 }
 
+export type CustomerGroup = 'regular' | 'office' | 'shipper' | 'reviewer';
+
 export interface CustomerPersona {
   name: string;
+  group: CustomerGroup;
   shirtColor: string;
   hairColor: string;
   skinColor: string;
   accentColor: string;
   roleTag: string;
+  saigonLines: string[];
 }
 
 export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Anh Minh',
+    group: 'office',
     shirtColor: '#2E6F95',
     hairColor: '#241C18',
     skinColor: '#F2C9A5',
     accentColor: '#1E4C68',
-    roleTag: 'Văn phòng',
+    roleTag: 'Dân văn phòng',
+    saigonLines: [
+      'Làm lẹ giùm anh sắp vô họp rồi nha!',
+      'Cho dĩa sườn bì chả đầy đủ ăn trưa lấy sức!',
+      'Nước mắm kẹo với mỡ hành cho đậm đà nghen!',
+    ],
   },
   {
     name: 'Chị Thảo',
+    group: 'office',
     shirtColor: '#C45B6E',
     hairColor: '#2D201B',
     skinColor: '#F6D2B2',
     accentColor: '#91384A',
-    roleTag: 'Khách quen',
+    roleTag: 'Dân văn phòng',
+    saigonLines: [
+      'Sáng nay chị ghé ăn sớm cho kịp giờ làm!',
+      'Cho chị thêm chén canh khổ qua cho mát ruột nha!',
+      'Sườn ướp mật ong thơm phức từ đầu hẻm luôn á!',
+    ],
   },
   {
     name: 'Chú Hùng',
+    group: 'regular',
     shirtColor: '#4E7D54',
     hairColor: '#5B5956',
     skinColor: '#E5B78E',
     accentColor: '#2F5535',
-    roleTag: 'Tài xế',
+    roleTag: 'Khách bình dân',
+    saigonLines: [
+      'Chú chạy xe từ sáng tới giờ, cho dĩa cơm nóng hổi nha con!',
+      'Cơm tấm Sài Gòn ăn hoài không ngán luôn đó!',
+      'Cho chú thêm miếng đồ chua giải ngấy nghen!',
+    ],
   },
   {
     name: 'Bạn Vy',
+    group: 'regular',
     shirtColor: '#D98E32',
     hairColor: '#2A1D16',
     skinColor: '#F5CEAC',
     accentColor: '#A66318',
-    roleTag: 'Sinh viên',
+    roleTag: 'Khách bình dân',
+    saigonLines: [
+      'Cô ơi cho con dĩa cơm tấm sinh viên chất lượng nha!',
+      'Quán mình decor dễ thương quá trời luôn!',
+      'Sườn vàng thơm cháy cạnh vậy mới đã nè!',
+    ],
   },
   {
     name: 'Cô Lan',
+    group: 'regular',
     shirtColor: '#6C5A8E',
     hairColor: '#484340',
     skinColor: '#ECC19B',
     accentColor: '#493B66',
-    roleTag: 'Hàng xóm',
+    roleTag: 'Khách bình dân',
+    saigonLines: [
+      'Sáng nào cô cũng ghé ủng hộ quán hẻm mình hết á!',
+      'Làm vừa ăn thôi con, nhớ chan xíu mỡ hành nghen!',
+      'Quán sạch sẽ mát mẻ ngồi ăn thích ghê!',
+    ],
   },
   {
-    name: 'Anh Khoa',
-    shirtColor: '#287D72',
+    name: 'Tài xế Tuấn',
+    group: 'shipper',
+    shirtColor: '#16A34A',
     hairColor: '#1E1916',
     skinColor: '#EBBF98',
-    accentColor: '#19544C',
-    roleTag: 'Kỹ sư',
+    accentColor: '#14532D',
+    roleTag: 'Shipper công nghệ',
+    saigonLines: [
+      'Đơn app nổ tới tấp, quán ra món lẹ giùm em nha!',
+      'Khách đang réo ngoài cổng rồi chị ơi, gói kỹ giùm em!',
+      'Em lấy đơn mang đi nhé, cảm ơn quán nhiều!',
+    ],
+  },
+  {
+    name: 'Shipper Hoàng',
+    group: 'shipper',
+    shirtColor: '#EA580C',
+    hairColor: '#241C18',
+    skinColor: '#F0C5A0',
+    accentColor: '#9A3412',
+    roleTag: 'Shipper công nghệ',
+    saigonLines: [
+      'Mưa gió đơn app nhiều lắm, quán lên hộp nhanh giúp em!',
+      'Có đơn Suất Đặc Biệt giao gấp qua Quận 1 nha quán!',
+      'Quầy mang đi tiện quá, không phải chen vào trong luôn!',
+    ],
+  },
+  {
+    name: 'Food Reviewer Bảo Ngọc',
+    group: 'reviewer',
+    shirtColor: '#DB2777',
+    hairColor: '#2D1A18',
+    skinColor: '#FAD8BC',
+    accentColor: '#831843',
+    roleTag: 'Food Reviewer',
+    saigonLines: [
+      'Hello mọi người, hôm nay mình review Cơm Tấm Sài Gòn trứ danh đây!',
+      'Nghe đồn sườn nướng ở đây 10 điểm không có nhưng, để thử liền!',
+      'Quay cận cảnh dĩa cơm tấm full topping lên clip chắc triệu view!',
+    ],
   },
 ];
+
+export const SPECIAL_COMBO_ITEMS: MenuItemId[] = [
+  'com',
+  'suon',
+  'bi',
+  'cha',
+  'opla',
+  'mohanh',
+  'dochua',
+  'canh',
+];
+
+export type IngredientId = 'com' | 'suon' | 'bi' | 'cha' | 'opla' | 'canh_rau';
+
+export interface MarketIngredientDef {
+  id: IngredientId;
+  name: string;
+  unit: string;
+  baseCost: number;
+  perishable: boolean; // true = 50% spoilage at end of day; false = 100% kept
+  description: string;
+}
+
+export const MARKET_INGREDIENTS: MarketIngredientDef[] = [
+  {
+    id: 'com',
+    name: 'Gạo tấm',
+    unit: 'phần',
+    baseCost: 5_000,
+    perishable: false,
+    description: 'Gạo tấm thơm dẻo, bảo quản khô ráo giữ 100% qua đêm.',
+  },
+  {
+    id: 'suon',
+    name: 'Sườn cốt lết',
+    unit: 'miếng',
+    baseCost: 12_000,
+    perishable: true,
+    description: 'Thịt heo tươi ướp gia vị (hàng tươi cuối ngày hao hụt 50%).',
+  },
+  {
+    id: 'bi',
+    name: 'Bì sợi',
+    unit: 'phần',
+    baseCost: 4_000,
+    perishable: true,
+    description: 'Bì heo trộn thính thơm bùi (hàng tươi cuối ngày hao hụt 50%).',
+  },
+  {
+    id: 'cha',
+    name: 'Chả trứng',
+    unit: 'phần',
+    baseCost: 6_000,
+    perishable: true,
+    description: 'Chả trứng hấp nấm mèo bún tàu (hàng tươi cuối ngày hao hụt 50%).',
+  },
+  {
+    id: 'opla',
+    name: 'Trứng gà',
+    unit: 'quả',
+    baseCost: 4_000,
+    perishable: true,
+    description: 'Trứng gà tươi chiên ốp la lòng đào (cuối ngày hao hụt 50%).',
+  },
+  {
+    id: 'canh_rau',
+    name: 'Canh & Rau',
+    unit: 'bộ',
+    baseCost: 3_000,
+    perishable: true,
+    description: 'Khổ qua dồn thịt, mỡ hành & đồ chua (hàng tươi cuối ngày hao hụt 50%).',
+  },
+];
+
+export type InventoryMap = Record<IngredientId, number>;
+
+export interface MarketPriceEntry {
+  price: number;
+  deltaPercent: number; // e.g. -15 .. +15 (or +35 during pork surge)
+}
+
+export type MarketPriceMap = Record<IngredientId, MarketPriceEntry>;
+
+export function getStarterInventory(): InventoryMap {
+  return {
+    com: 18,
+    suon: 18,
+    bi: 14,
+    cha: 14,
+    opla: 14,
+    canh_rau: 18,
+  };
+}
+
+export function generateMorningMarketPrices(
+  porkPriceMultiplier = 1,
+): MarketPriceMap {
+  const result = {} as MarketPriceMap;
+  for (const ing of MARKET_INGREDIENTS) {
+    // Fluctuate within [-15%, +15%]
+    const randomPct = Math.round((Math.random() * 30 - 15) / 5) * 5;
+    let totalMult = 1 + randomPct / 100;
+    let effectiveDelta = randomPct;
+
+    if (ing.id === 'suon' && porkPriceMultiplier !== 1) {
+      totalMult *= porkPriceMultiplier;
+      effectiveDelta = Math.round((totalMult - 1) * 100);
+    }
+
+    const price = Math.max(
+      1_000,
+      Math.round((ing.baseCost * totalMult) / 500) * 500,
+    );
+    result[ing.id] = {
+      price,
+      deltaPercent: effectiveDelta,
+    };
+  }
+  return result;
+}
+
+export function applyEndOfDaySpoilage(inventory: InventoryMap): {
+  nextInventory: InventoryMap;
+  spoiledUnits: number;
+} {
+  const nextInventory = { ...inventory };
+  let spoiledUnits = 0;
+
+  for (const ing of MARKET_INGREDIENTS) {
+    if (!ing.perishable) {
+      // Gạo tấm kept 100%
+      continue;
+    }
+    const current = nextInventory[ing.id];
+    const kept = Math.floor(current * 0.5);
+    spoiledUnits += current - kept;
+    nextInventory[ing.id] = kept;
+  }
+
+  return { nextInventory, spoiledUnits };
+}
 
 const ORDER_NOTES = {
   withMohanhDochua: 'Cho thêm mỡ hành, đồ chua nha quán!',
@@ -427,35 +636,39 @@ const ORDER_NOTES = {
   noDochua: 'Đừng bỏ đồ chua nha.',
   withCanh: 'Thêm chén canh khổ qua cho mát!',
   quick: 'Làm nhanh giúp mình đang vội nha!',
-  fullCombo: 'Cho dĩa đặc biệt đầy đủ luôn quán ơi!',
+  fullCombo: 'Cho Suất Đặc Biệt Full Topping đầy đủ luôn quán ơi!',
   simple: 'Ăn đơn giản vậy thôi, cảm ơn quán.',
 };
 
 export function generateRandomOrder(
   day: number,
-  fullToppingBonus = 0,
+  specialComboChance = 0.15,
+  persona?: CustomerPersona,
 ): {
   items: MenuItemId[];
   note: string;
+  isSpecialCombo: boolean;
 } {
-  // Ambiance bonus increases chance of ordering a Full Topping Special
-  if (fullToppingBonus > 0 && Math.random() < Math.min(0.65, fullToppingBonus)) {
+  if (Math.random() < Math.min(0.8, Math.max(0.15, specialComboChance))) {
+    const line =
+      persona?.saigonLines[
+        Math.floor(Math.random() * persona.saigonLines.length)
+      ] ?? ORDER_NOTES.fullCombo;
     return {
-      items: ['com', 'suon', 'bi', 'cha', 'opla', 'mohanh', 'dochua', 'canh'],
-      note: ORDER_NOTES.fullCombo,
+      items: [...SPECIAL_COMBO_ITEMS],
+      note: line,
+      isSpecialCombo: true,
     };
   }
 
   const items: MenuItemId[] = ['com'];
   const r = Math.random();
 
-  // ~78% of customers want grilled pork chop (core signature dish)
   const wantsSuon = r < 0.78;
   if (wantsSuon) {
     items.push('suon');
   }
 
-  // Secondary main items
   const otherMains: MenuItemId[] = ['bi', 'cha', 'opla'];
   const extraMainCount = wantsSuon
     ? Math.random() < (day >= 2 ? 0.65 : 0.48)
@@ -472,7 +685,6 @@ export function generateRandomOrder(
     items.push(shuffled[i]);
   }
 
-  // Toppings & side soup
   const hasMohanh = Math.random() < 0.75;
   const hasDochua = Math.random() < 0.7;
   const hasCanh = Math.random() < 0.42;
@@ -482,7 +694,10 @@ export function generateRandomOrder(
   if (hasCanh) items.push('canh');
 
   let note = ORDER_NOTES.simple;
-  if (items.length >= 6) {
+  if (persona && Math.random() < 0.55) {
+    note =
+      persona.saigonLines[Math.floor(Math.random() * persona.saigonLines.length)];
+  } else if (items.length >= 6) {
     note = ORDER_NOTES.fullCombo;
   } else if (!hasMohanh && hasDochua) {
     note = ORDER_NOTES.noMohanh;
@@ -496,5 +711,9 @@ export function generateRandomOrder(
     note = ORDER_NOTES.quick;
   }
 
-  return { items, note };
+  return {
+    items,
+    note,
+    isSpecialCombo: items.length === SPECIAL_COMBO_ITEMS.length,
+  };
 }

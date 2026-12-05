@@ -116,7 +116,8 @@ export function canPlaceFurnitureAt(
     return { ok: false, reason: 'Không thể di chuyển cửa chính' };
   }
 
-  const def = FURNITURE_CATALOG[candidate.type];
+  const def =
+    candidate.type === 'takeout_counter' ? null : FURNITURE_CATALOG[candidate.type];
   const { width, height } = getRotatedDimensions(
     candidate.type,
     candidate.rotation,
@@ -134,7 +135,7 @@ export function canPlaceFurnitureAt(
 
   // Wall row rules (y === 0)
   if (candidate.y === 0) {
-    if (!def.wallAllowed) {
+    if (!def?.wallAllowed) {
       return { ok: false, reason: 'Vật phẩm này phải đặt dưới sàn' };
     }
     if (height > 1) {
@@ -164,7 +165,7 @@ export function canPlaceFurnitureAt(
   }
 
   // Table seat access tile must be on walkable floor and unobstructed
-  if (def.isTable) {
+  if (def?.isTable) {
     const geom = getTableGeometry(candidate.x, candidate.y, candidate.rotation);
     const sx = geom.seatTile.x;
     const sy = geom.seatTile.y;
@@ -402,7 +403,8 @@ export function validateLayout(
     (item) =>
       item.type === 'grill_1' ||
       item.type === 'grill_3' ||
-      item.type === 'rice_cabinet',
+      item.type === 'rice_cabinet' ||
+      item.type === 'takeout_counter',
   );
   const grills = items.filter(
     (item) => item.type === 'grill_1' || item.type === 'grill_3',

@@ -1,11 +1,25 @@
 import { create } from 'zustand';
 import {
+  BACKUP_GENERATOR_UPGRADE,
+  DOUBLE_TOPPING_CABINET_UPGRADE,
+  ExpansionLevel,
+  GRILL_CAPACITY_TIERS,
+  SHOP_EXPANSION_TIERS,
+  WARMING_TRAY_TIERS,
+  getExpansionTier,
+} from '../data/expansions';
+import {
+  DAILY_EVENTS_CATALOG,
+  DailyEventInfo,
+  isMinuteInPowerOutage,
+  rollDailyEvent,
+} from '../data/events';
+import {
   BUILD_REFUND_RATE,
   FURNITURE_CATALOG,
   FurnitureId,
   FurnitureRotation,
   PlacedFurnitureItem,
-  SHOP_SIZE_TIERS,
   ShopEffectsSummary,
   computeShopEffects,
   createInitialPlacedFurniture,
@@ -15,21 +29,38 @@ import {
   getTableGeometry,
 } from '../data/furniture';
 import {
+  ActiveCampaignState,
+  BRAND_UPGRADES,
+  BrandUpgradeId,
+  CampaignId,
+  MARKETING_CAMPAIGNS,
+  MarketingEffectsSummary,
+  calculateSpecialComboChance,
+  computeMarketingEffects,
+} from '../data/marketing';
+import {
   CUSTOMER_PERSONAS,
+  CustomerGroup,
   CustomerPersona,
   ECONOMY_CONFIG,
   GridFixture,
   INITIAL_SHOP_LAYOUT,
+  IngredientId,
+  InventoryMap,
+  MARKET_INGREDIENTS,
   MENU_ITEMS,
+  MarketPriceMap,
   MenuItemId,
   SHOP_UPGRADES,
   TableEntity,
   UpgradeId,
-  calculateAssemblyCost,
+  applyEndOfDaySpoilage,
   calculateOrderPrice,
   formatVND,
+  generateMorningMarketPrices,
   generateRandomOrder,
   getActivePeakPeriod,
+  getStarterInventory,
 } from '../data/menu';
 import {
   GridPoint,
@@ -40,6 +71,17 @@ import {
   canPlaceFurnitureAt,
   validateLayout,
 } from '../engine/pathfinding';
+import {
+  ReadyPlateOrder,
+  STAFF_CATALOG,
+  StaffMemberEntity,
+  StaffRole,
+  buildStaffWaypoints,
+  computeCashierTurnoverMultiplier,
+  computeTotalDailyPayroll,
+  getStaffHomePositions,
+  getStaffUpgradeCost,
+} from '../engine/staffAI';
 import { soundEngine } from '../engine/sound';
 
 export type GamePhase =
@@ -71,23 +113,22 @@ export interface GrillSlot {
 export interface CustomerEntity {
   id: string;
   persona: CustomerPersona;
+  group: CustomerGroup;
   tableId: string;
+  isTakeout: boolean;
+  isSpecialCombo: boolean;
+  inDelivery: boolean;
   status: CustomerStatus;
-  /** Continuous grid coordinates mutated in-place at 60fps */
   x: number;
   y: number;
   targetX: number;
   targetY: number;
-  /** A* 4-way path waypoints in world grid space */
   path: GridPoint[];
   pathIndex: number;
-  /** Continuous patience 0..100 mutated in-place at 60fps */
   patience: number;
   maxPatience: number;
   patienceTier: PatienceTier;
-  /** Continuous eat timer in seconds */
   eatTimer: number;
-  /** Subtle bobbing animation phase */
   walkPhase: number;
   orderItems: MenuItemId[];
   orderNote: string;
@@ -126,6 +167,8 @@ export interface DayStats {
   ingredientCost: number;
   burntPorkCount: number;
   rentCost: number;
+  staffSalaryCost: number;
+  spoiledUnits: number;
   servedCount: number;
   leftCount: number;
   perfectCount: number;
@@ -140,15 +183,19 @@ export interface FeedbackNotice {
 }
 
 export interface GameStoreState {
-  // Core state machine
   phase: GamePhase;
   speed: GameSpeed;
   muted: boolean;
 
-  // Dynamic shop floor layout & Build Mode (Phase 2)
-  shopTier: 0 | 1 | 2;
+  // Phase 2 & 3: Shop Scale, Build Mode & Kitchen Capacity
+  expansionLevel: ExpansionLevel;
+  shopTier: 0 | 1 | 2 | 3;
   gridWidth: number;
   gridHeight: number;
+  grillLevel: 1 | 2 | 3;
+  warmingTrayLevel: 1 | 2 | 3;
+  hasDoubleToppingCabinet: boolean;
+  hasGenerator: boolean;
   buildMode: boolean;
   buildRotation: FurnitureRotation;
   placingFurnitureId: FurnitureId | null;
@@ -163,6 +210,26 @@ export interface GameStoreState {
   shopEffects: ShopEffectsSummary;
   ambiancePoints: number;
 
+  // Phase 3: Marketing & Special Combo Rate
+  activeCampaigns: ActiveCampaignState[];
+  brandUpgrades: BrandUpgradeId[];
+  marketingEffects: MarketingEffectsSummary;
+  specialComboChance: number;
+
+  // Phase 3: Morning Market & Inventory
+  inventory: InventoryMap;
+  marketPrices: MarketPriceMap;
+
+  // Phase 3: AI Staff, Daily Events & Customer Groups
+  staff: StaffMemberEntity[];
+  readyPlates: ReadyPlateOrder[];
+  dailyEvent: DailyEventInfo;
+  isPowerOutageActive: boolean;
+  nextDayReviewerBoost: number;
+  reviewersSpawnedInCycle: number;
+  reviewerSpawnTimer: number;
+  shipperSpawnTimer: number;
+
   // Economy & progression
   day: number;
   cash: number;
@@ -170,7 +237,7 @@ export interface GameStoreState {
   upgrades: UpgradeId[];
   dayStats: DayStats;
 
-  // Clock (continuous gameMinutes mutated in-place, displayMinute triggers React HUD sync)
+  // Clock
   gameMinutes: number;
   displayMinute: number;
   peakLabel: string | null;
@@ -181,7 +248,7 @@ export interface GameStoreState {
   plateDraft: MenuItemId[];
   feedback: FeedbackNotice | null;
 
-  // Dynamic entities & VFX (read directly at 60fps by Canvas renderer)
+  // Dynamic entities & VFX
   customers: CustomerEntity[];
   floatingTexts: FloatingText[];
   particles: Particle[];
@@ -190,7 +257,7 @@ export interface GameStoreState {
   cameraShake: number;
   hitstopTimer: number;
 
-  // Actions
+  // Core Actions
   startGame: () => void;
   restartGame: () => void;
   setPhase: (phase: GamePhase) => void;
@@ -199,7 +266,7 @@ export interface GameStoreState {
   setSpeed: (speed: GameSpeed) => void;
   toggleMute: () => void;
 
-  // Phase 2: Morning Prep & Build Mode actions
+  // Phase 2 Build Mode Actions
   toggleBuildMode: () => void;
   setPlacingFurniture: (furnitureId: FurnitureId | null) => void;
   selectPlacedFurniture: (instanceId: string | null) => void;
@@ -211,6 +278,19 @@ export interface GameStoreState {
   upgradeShopSize: () => void;
   openShopForBusiness: () => void;
 
+  // Phase 3 Actions: Expansions, Marketing, Market, Staff
+  upgradeGrillCapacity: () => void;
+  upgradeWarmingTrayCapacity: () => void;
+  buyDoubleToppingCabinet: () => void;
+  buyBackupGenerator: () => void;
+  activateCampaign: (campaignId: CampaignId) => void;
+  buyBrandUpgrade: (upgradeId: BrandUpgradeId) => void;
+  buyIngredient: (id: IngredientId, quantity: number) => void;
+  quickRestockRecommended: () => void;
+  hireStaff: (role: StaffRole) => void;
+  fireStaff: (staffId: string) => void;
+  upgradeStaff: (staffId: string) => void;
+
   // Kitchen & service interactions
   interactGrill: (grillId: string) => void;
   interactGrillByIndex: (index: number) => void;
@@ -218,6 +298,7 @@ export interface GameStoreState {
   selectCustomer: (customerId: string | null) => void;
   selectNextWaitingCustomer: () => void;
   togglePlateItem: (itemId: MenuItemId) => void;
+  quickAssembleSelectedOrder: () => void;
   resetPlateDraft: () => void;
   serveSelectedCustomer: () => void;
 
@@ -236,11 +317,16 @@ function deriveShopLayout(
   gridWidth: number,
   gridHeight: number,
   furniture: PlacedFurnitureItem[],
+  expansionLevel: ExpansionLevel = 1,
+  grillLevel: 1 | 2 | 3 = 1,
 ) {
   const fixtures: GridFixture[] = [];
   const tables: TableEntity[] = [];
   const grills: GrillSlot[] = [];
   let grillCounter = 0;
+
+  const mainGrillCap =
+    GRILL_CAPACITY_TIERS.find((t) => t.level === grillLevel)?.capacity ?? 3;
 
   for (const item of furniture) {
     const { width, height } = getRotatedDimensions(
@@ -253,6 +339,16 @@ function deriveShopLayout(
       fixtures.push({
         id: item.id,
         type: 'door',
+        x: item.x,
+        y: item.y,
+        width,
+        height,
+        label: item.label,
+      });
+    } else if (item.type === 'takeout_counter') {
+      fixtures.push({
+        id: item.id,
+        type: 'counter',
         x: item.x,
         y: item.y,
         width,
@@ -297,7 +393,15 @@ function deriveShopLayout(
         plateY: geom.plateY,
       });
     } else if (item.type === 'grill_1' || item.type === 'grill_3') {
-      const slotCoords = getGrillSlotCoords(item.type, item.x, item.y, item.rotation);
+      const slotCap =
+        item.id === 'grill-station-main' ? mainGrillCap : item.type === 'grill_3' ? 3 : 1;
+      const slotCoords = getGrillSlotCoords(
+        item.type,
+        item.x,
+        item.y,
+        item.rotation,
+        slotCap,
+      );
       for (let i = 0; i < slotCoords.length; i++) {
         grillCounter += 1;
         const hotkey =
@@ -324,7 +428,19 @@ function deriveShopLayout(
 
   const pathGrid = buildPathGrid(gridWidth, gridHeight, furniture);
   const layoutValidation = validateLayout(pathGrid, doorPos, furniture);
-  const shopEffects = computeShopEffects(furniture);
+  const rawEffects = computeShopEffects(furniture);
+  const tierInfo = getExpansionTier(expansionLevel);
+  const totalAmbiance = rawEffects.ambiancePoints + tierInfo.ambianceBonus;
+  const ambianceTiers = Math.floor(totalAmbiance / 20);
+  const shopEffects: ShopEffectsSummary = {
+    ...rawEffects,
+    ambiancePoints: totalAmbiance,
+    ambianceTiers,
+    ambiancePatienceBonus: ambianceTiers * 0.05,
+    ambianceTipBonus: ambianceTiers * 0.04,
+    ambianceFullToppingBonus: ambianceTiers * 0.03,
+    totalPatienceBonus: rawEffects.amenityPatienceBonus + ambianceTiers * 0.05,
+  };
 
   return {
     fixtures,
@@ -337,13 +453,19 @@ function deriveShopLayout(
   };
 }
 
-function createInitialDayStats(cash: number, reputation: number): DayStats {
+function createInitialDayStats(
+  cash: number,
+  reputation: number,
+  expansionLevel: ExpansionLevel = 1,
+): DayStats {
   return {
     revenue: 0,
     tips: 0,
     ingredientCost: 0,
     burntPorkCount: 0,
-    rentCost: ECONOMY_CONFIG.dailyRent,
+    rentCost: getExpansionTier(expansionLevel).dailyRent,
+    staffSalaryCost: 0,
+    spoiledUnits: 0,
     servedCount: 0,
     leftCount: 0,
     perfectCount: 0,
@@ -368,12 +490,14 @@ function getGoldenWindow(upgrades: UpgradeId[]): { start: number; end: number } 
 export function getWarmingTrayCapacity(
   upgrades: UpgradeId[],
   furniture?: PlacedFurnitureItem[],
+  warmingTrayLevel: 1 | 2 | 3 = 1,
 ): number {
-  const base = upgrades.includes('warming_tray')
-    ? ECONOMY_CONFIG.upgradedWarmingTrayCapacity
-    : ECONOMY_CONFIG.baseWarmingTrayCapacity;
-  const extra = furniture ? computeShopEffects(furniture).extraWarmingTrayCapacity : 0;
-  return base + extra;
+  const tierBase =
+    WARMING_TRAY_TIERS.find((t) => t.level === warmingTrayLevel)?.capacity ??
+    ECONOMY_CONFIG.baseWarmingTrayCapacity;
+  const upgradeExtra = upgrades.includes('warming_tray') ? 2 : 0;
+  const cabinetExtra = furniture ? computeShopEffects(furniture).extraWarmingTrayCapacity : 0;
+  return tierBase + upgradeExtra + cabinetExtra;
 }
 
 function getPatienceTier(ratio: number): PatienceTier {
@@ -401,7 +525,7 @@ function pushFloatingText(
     maxLife: 1.55,
     color,
   });
-  if (list.length > 24) list.shift();
+  if (list.length > 26) list.shift();
 }
 
 function spawnParticleBurst(
@@ -433,21 +557,113 @@ function spawnParticleBurst(
   }
 }
 
+function recomputeSpecialCombo(
+  shopEffects: ShopEffectsSummary,
+  expansionLevel: ExpansionLevel,
+  marketingEffects: MarketingEffectsSummary,
+  reputation: number,
+): number {
+  const tier = getExpansionTier(expansionLevel);
+  return calculateSpecialComboChance({
+    ambianceFullToppingBonus: shopEffects.ambianceFullToppingBonus,
+    expansionSpecialBonus: tier.specialComboBonus,
+    marketingSpecialBonus: marketingEffects.specialComboBonus,
+    reputation,
+  });
+}
+
+function getTakeoutSpot(
+  furniture: PlacedFurnitureItem[],
+  pathGrid: PathGrid,
+  gridWidth: number,
+  gridHeight: number,
+  slotIndex: number,
+): { spotX: number; spotY: number; spotTile: GridPoint } {
+  const takeout = furniture.find((f) => f.type === 'takeout_counter');
+  if (takeout) {
+    const { width, height } = getRotatedDimensions(
+      takeout.type,
+      takeout.rotation,
+    );
+    const candidates: GridPoint[] = [];
+    // Collect all walkable 4-adjacent cells around the takeout counter
+    for (let dx = 0; dx < width; dx++) {
+      candidates.push({ x: takeout.x + dx, y: takeout.y - 1 });
+      candidates.push({ x: takeout.x + dx, y: takeout.y + height });
+    }
+    for (let dy = 0; dy < height; dy++) {
+      candidates.push({ x: takeout.x - 1, y: takeout.y + dy });
+      candidates.push({ x: takeout.x + width, y: takeout.y + dy });
+    }
+    const walkable = candidates.filter(
+      (c) =>
+        c.x >= 0 &&
+        c.x < gridWidth &&
+        c.y >= 1 &&
+        c.y < gridHeight &&
+        pathGrid.walkable[c.y]?.[c.x],
+    );
+    if (walkable.length > 0) {
+      const picked = walkable[slotIndex % walkable.length];
+      return {
+        spotX: picked.x + 0.5,
+        spotY: picked.y + 0.5,
+        spotTile: picked,
+      };
+    }
+  }
+  // Cấp 1-2: Shipper waits politely at front right edge near door without blocking entrance
+  const door = furniture.find((f) => f.type === 'door');
+  const doorW = door ? getRotatedDimensions('door', door.rotation).width : 2;
+  const baseX = door ? Math.min(gridWidth - 2, door.x + doorW) : gridWidth - 2;
+  const baseY = gridHeight - 1;
+  const tx = Math.min(gridWidth - 1, baseX + (slotIndex % 2));
+  return {
+    spotX: tx + 0.5,
+    spotY: baseY + 0.25,
+    spotTile: { x: tx, y: baseY },
+  };
+}
+
+function getRequiredPlateIngredients(draft: MenuItemId[]): IngredientId[] {
+  const list: IngredientId[] = [];
+  if (draft.includes('com')) list.push('com');
+  if (draft.includes('bi')) list.push('bi');
+  if (draft.includes('cha')) list.push('cha');
+  if (draft.includes('opla')) list.push('opla');
+  if (
+    draft.includes('mohanh') ||
+    draft.includes('dochua') ||
+    draft.includes('canh')
+  ) {
+    list.push('canh_rau');
+  }
+  return list;
+}
+
 const initialFurniture = createInitialPlacedFurniture();
 const initialDerived = deriveShopLayout(
   INITIAL_SHOP_LAYOUT.gridWidth,
   INITIAL_SHOP_LAYOUT.gridHeight,
   initialFurniture,
+  1,
+  1,
 );
+const initialMarketing = computeMarketingEffects([], []);
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   phase: 'TITLE_MENU',
   speed: 1,
   muted: false,
 
+  expansionLevel: 1,
   shopTier: 0,
   gridWidth: INITIAL_SHOP_LAYOUT.gridWidth,
   gridHeight: INITIAL_SHOP_LAYOUT.gridHeight,
+  grillLevel: 1,
+  warmingTrayLevel: 1,
+  hasDoubleToppingCabinet: false,
+  hasGenerator: false,
   buildMode: true,
   buildRotation: 0,
   placingFurnitureId: null,
@@ -456,11 +672,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   furniture: initialFurniture,
   ...initialDerived,
 
+  activeCampaigns: [],
+  brandUpgrades: [],
+  marketingEffects: initialMarketing,
+  specialComboChance: recomputeSpecialCombo(
+    initialDerived.shopEffects,
+    1,
+    initialMarketing,
+    ECONOMY_CONFIG.startingReputation,
+  ),
+
+  inventory: getStarterInventory(),
+  marketPrices: generateMorningMarketPrices(1.0),
+
+  staff: [],
+  readyPlates: [],
+  dailyEvent: DAILY_EVENTS_CATALOG.sunny,
+  isPowerOutageActive: false,
+  nextDayReviewerBoost: 0,
+  reviewersSpawnedInCycle: 0,
+  reviewerSpawnTimer: 26,
+  shipperSpawnTimer: 11,
+
   day: 1,
   cash: ECONOMY_CONFIG.startingCash,
   reputation: ECONOMY_CONFIG.startingReputation,
   upgrades: [],
-  dayStats: createInitialDayStats(ECONOMY_CONFIG.startingCash, ECONOMY_CONFIG.startingReputation),
+  dayStats: createInitialDayStats(
+    ECONOMY_CONFIG.startingCash,
+    ECONOMY_CONFIG.startingReputation,
+    1,
+  ),
 
   gameMinutes: ECONOMY_CONFIG.prepStartMinute,
   displayMinute: ECONOMY_CONFIG.prepStartMinute,
@@ -486,14 +728,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       INITIAL_SHOP_LAYOUT.gridWidth,
       INITIAL_SHOP_LAYOUT.gridHeight,
       freshFurniture,
+      1,
+      1,
     );
+    const marketing = computeMarketingEffects([], []);
 
     set({
       phase: 'MORNING_PREP',
       speed: 1,
+      expansionLevel: 1,
       shopTier: 0,
       gridWidth: INITIAL_SHOP_LAYOUT.gridWidth,
       gridHeight: INITIAL_SHOP_LAYOUT.gridHeight,
+      grillLevel: 1,
+      warmingTrayLevel: 1,
+      hasDoubleToppingCabinet: false,
+      hasGenerator: false,
       buildMode: true,
       buildRotation: 0,
       placingFurnitureId: null,
@@ -501,6 +751,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId: null,
       furniture: freshFurniture,
       ...derived,
+      activeCampaigns: [],
+      brandUpgrades: [],
+      marketingEffects: marketing,
+      specialComboChance: recomputeSpecialCombo(
+        derived.shopEffects,
+        1,
+        marketing,
+        ECONOMY_CONFIG.startingReputation,
+      ),
+      inventory: getStarterInventory(),
+      marketPrices: generateMorningMarketPrices(1.0),
+      staff: [],
+      readyPlates: [],
+      dailyEvent: DAILY_EVENTS_CATALOG.sunny,
+      isPowerOutageActive: false,
+      nextDayReviewerBoost: 0,
+      reviewersSpawnedInCycle: 0,
+      reviewerSpawnTimer: 28,
+      shipperSpawnTimer: 12,
       day: 1,
       cash: ECONOMY_CONFIG.startingCash,
       reputation: ECONOMY_CONFIG.startingReputation,
@@ -508,6 +777,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dayStats: createInitialDayStats(
         ECONOMY_CONFIG.startingCash,
         ECONOMY_CONFIG.startingReputation,
+        1,
       ),
       gameMinutes: ECONOMY_CONFIG.prepStartMinute,
       displayMinute: ECONOMY_CONFIG.prepStartMinute,
@@ -525,7 +795,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         id: nextFeedbackId++,
         tone: 'info',
         message:
-          'Chuẩn bị buổi sáng (05:30)! Sắp xếp bàn ghế, trang trí quán rồi bấm Mở cửa lúc 06:30.',
+          'Chuẩn bị buổi sáng (05:30)! Bố trí quán, đi chợ, thuê nhân viên hoặc mở cửa lúc 06:30.',
       },
     });
   },
@@ -568,7 +838,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ muted: nextMuted });
   },
 
-  // --- Phase 2: Build Mode & Shop Expansion ---
+  // --- Phase 2: Build Mode ---
 
   toggleBuildMode: () => {
     const state = get();
@@ -663,7 +933,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.phase !== 'MORNING_PREP' || !state.buildMode) return;
 
-    // 1. Rotating ghost while placing or moving
     if (state.placingFurnitureId || state.movingFurnitureId) {
       const nextRot = ((state.buildRotation + 90) % 360) as FurnitureRotation;
       soundEngine.playPop(500);
@@ -671,7 +940,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // 2. Rotating already selected item in-place
     if (state.selectedFurnitureId) {
       const idx = state.furniture.findIndex((f) => f.id === state.selectedFurnitureId);
       if (idx === -1) return;
@@ -711,7 +979,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const nextFurniture = state.furniture.map((f, i) =>
         i === idx ? { ...f, rotation: nextRot } : f,
       );
-      const derived = deriveShopLayout(state.gridWidth, state.gridHeight, nextFurniture);
+      const derived = deriveShopLayout(
+        state.gridWidth,
+        state.gridHeight,
+        nextFurniture,
+        state.expansionLevel,
+        state.grillLevel,
+      );
       soundEngine.playPop(520);
       set({
         furniture: nextFurniture,
@@ -725,7 +999,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.phase !== 'MORNING_PREP' || !state.buildMode) return false;
 
-    // Case A: Moving existing item
     if (state.movingFurnitureId) {
       const idx = state.furniture.findIndex((f) => f.id === state.movingFurnitureId);
       if (idx === -1) return false;
@@ -760,7 +1033,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const nextFurniture = state.furniture.map((f, i) =>
         i === idx ? { ...f, x: gx, y: gy, rotation: state.buildRotation } : f,
       );
-      const derived = deriveShopLayout(state.gridWidth, state.gridHeight, nextFurniture);
+      const derived = deriveShopLayout(
+        state.gridWidth,
+        state.gridHeight,
+        nextFurniture,
+        state.expansionLevel,
+        state.grillLevel,
+      );
       soundEngine.playPop(580);
       spawnParticleBurst(state.particles, gx + 0.5, gy + 0.5, 'star', 5, '#6EE7B7');
 
@@ -778,9 +1057,22 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return true;
     }
 
-    // Case B: Buying and placing new catalog item
     if (state.placingFurnitureId) {
       const def = FURNITURE_CATALOG[state.placingFurnitureId];
+      const tierInfo = getExpansionTier(state.expansionLevel);
+
+      if (def.isTable && state.tables.length >= tierInfo.maxTables) {
+        soundEngine.playError();
+        set({
+          feedback: {
+            id: nextFeedbackId++,
+            tone: 'warning',
+            message: `Đã đạt giới hạn ${tierInfo.maxTables} bàn ở ${tierInfo.shortName}. Hãy Mở rộng Quán để đặt thêm bàn!`,
+          },
+        });
+        return false;
+      }
+
       if (state.cash < def.cost) {
         soundEngine.playError();
         set({
@@ -817,7 +1109,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return false;
       }
 
-      // Compute clean readable label (e.g. "Bàn 4" for tables)
       const tableCount = state.furniture.filter(
         (f) => f.type === 'table_inox' || f.type === 'table_vintage',
       ).length;
@@ -834,7 +1125,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
       const nextFurniture = [...state.furniture, newItem];
       const nextCash = state.cash - def.cost;
-      const derived = deriveShopLayout(state.gridWidth, state.gridHeight, nextFurniture);
+      const derived = deriveShopLayout(
+        state.gridWidth,
+        state.gridHeight,
+        nextFurniture,
+        state.expansionLevel,
+        state.grillLevel,
+      );
+      const nextSpecialCombo = recomputeSpecialCombo(
+        derived.shopEffects,
+        state.expansionLevel,
+        state.marketingEffects,
+        state.reputation,
+      );
       const { width: w, height: h } = getRotatedDimensions(
         newItem.type,
         newItem.rotation,
@@ -861,10 +1164,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({
         cash: nextCash,
         furniture: nextFurniture,
-        // Keep placing active if still affordable so placing multiple items is effortless
         placingFurnitureId: nextCash >= def.cost ? state.placingFurnitureId : null,
         selectedFurnitureId: nextCash >= def.cost ? null : newItem.id,
         ...derived,
+        specialComboChance: nextSpecialCombo,
         feedback: {
           id: nextFeedbackId++,
           tone: 'success',
@@ -881,12 +1184,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.phase !== 'MORNING_PREP') return;
     const item = state.furniture.find((f) => f.id === instanceId);
-    if (!item || item.locked || item.type === 'door') {
+    if (
+      !item ||
+      item.locked ||
+      item.type === 'door' ||
+      item.type === 'takeout_counter'
+    ) {
       soundEngine.playError();
       return;
     }
 
-    // Protect essential minimums so player cannot accidentally delete their only kitchen or table
     if (item.type === 'table_inox' || item.type === 'table_vintage') {
       const tableCount = state.furniture.filter(
         (f) => f.type === 'table_inox' || f.type === 'table_vintage',
@@ -936,8 +1243,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const refund = getRefundAmount(item);
     const nextFurniture = state.furniture.filter((f) => f.id !== instanceId);
-    const derived = deriveShopLayout(state.gridWidth, state.gridHeight, nextFurniture);
-    const maxCap = getWarmingTrayCapacity(state.upgrades, nextFurniture);
+    const derived = deriveShopLayout(
+      state.gridWidth,
+      state.gridHeight,
+      nextFurniture,
+      state.expansionLevel,
+      state.grillLevel,
+    );
+    const maxCap = getWarmingTrayCapacity(
+      state.upgrades,
+      nextFurniture,
+      state.warmingTrayLevel,
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      derived.shopEffects,
+      state.expansionLevel,
+      state.marketingEffects,
+      state.reputation,
+    );
     const { width: w, height: h } = getRotatedDimensions(
       item.type,
       item.rotation,
@@ -971,6 +1294,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId:
         state.movingFurnitureId === instanceId ? null : state.movingFurnitureId,
       ...derived,
+      specialComboChance: nextSpecialCombo,
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
@@ -982,32 +1306,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   upgradeShopSize: () => {
     const state = get();
     if (state.phase !== 'MORNING_PREP') return;
-    const nextTier = SHOP_SIZE_TIERS[state.shopTier + 1];
+    const nextTier = SHOP_EXPANSION_TIERS.find(
+      (t) => t.level === state.expansionLevel + 1,
+    );
     if (!nextTier) return;
 
-    if (state.cash < nextTier.cost) {
+    if (state.cash < nextTier.upgradeCost) {
       soundEngine.playError();
       set({
         feedback: {
           id: nextFeedbackId++,
           tone: 'error',
-          message: `Chưa đủ vốn mở rộng lên ${nextTier.name} (cần ${formatVND(nextTier.cost)}).`,
+          message: `Chưa đủ vốn nâng cấp lên ${nextTier.name} (cần ${formatVND(nextTier.upgradeCost)}).`,
         },
       });
       return;
     }
 
-    // Move entrance door to center of the new bottom wall row
     const doorCenterX = Math.floor((nextTier.gridWidth - 2) / 2);
-    const nextFurniture = state.furniture.map((item) =>
+    let nextFurniture: PlacedFurnitureItem[] = state.furniture.map((item) =>
       item.type === 'door'
         ? { ...item, x: doorCenterX, y: nextTier.gridHeight - 1 }
         : item,
     );
+
+    // At Level 3+, spawn dedicated Quầy Mang Đi (Takeout Counter) near entrance if not yet placed
+    if (
+      nextTier.hasTakeoutCounter &&
+      !nextFurniture.some((f) => f.type === 'takeout_counter')
+    ) {
+      const takeoutX = Math.min(nextTier.gridWidth - 3, doorCenterX + 3);
+      const takeoutY = nextTier.gridHeight - 2;
+      nextFurniture = [
+        ...nextFurniture,
+        {
+          id: 'takeout-counter-main',
+          type: 'takeout_counter',
+          label: 'Quầy Mang Đi (Shipper)',
+          x: takeoutX,
+          y: takeoutY,
+          rotation: 0,
+          purchaseCost: 0,
+        },
+      ];
+    }
+
     const derived = deriveShopLayout(
       nextTier.gridWidth,
       nextTier.gridHeight,
       nextFurniture,
+      nextTier.level,
+      state.grillLevel,
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      derived.shopEffects,
+      nextTier.level,
+      state.marketingEffects,
+      state.reputation,
     );
 
     soundEngine.playUpgradeOrSummary();
@@ -1016,21 +1371,452 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextTier.gridWidth / 2,
       nextTier.gridHeight / 2,
       'star',
-      18,
+      20,
       '#FCD34D',
     );
 
     set({
-      shopTier: nextTier.level,
+      expansionLevel: nextTier.level,
+      shopTier: (nextTier.level - 1) as 0 | 1 | 2 | 3,
       gridWidth: nextTier.gridWidth,
       gridHeight: nextTier.gridHeight,
-      cash: state.cash - nextTier.cost,
+      cash: state.cash - nextTier.upgradeCost,
       furniture: nextFurniture,
+      ...derived,
+      specialComboChance: nextSpecialCombo,
+      dayStats: {
+        ...state.dayStats,
+        rentCost: nextTier.dailyRent,
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nâng cấp lên ${nextTier.name}!${nextTier.hasTakeoutCounter ? ' Đã tách riêng Quầy Shipper!' : ''}`,
+      },
+    });
+  },
+
+  // --- Phase 3: Kitchen Expansions, Marketing, Market, Staff ---
+
+  upgradeGrillCapacity: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const nextTier = GRILL_CAPACITY_TIERS.find(
+      (t) => t.level === state.grillLevel + 1,
+    );
+    if (!nextTier) return;
+    if (state.cash < nextTier.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn nâng cấp ${nextTier.name} (${formatVND(nextTier.cost)}).`,
+        },
+      });
+      return;
+    }
+
+    const derived = deriveShopLayout(
+      state.gridWidth,
+      state.gridHeight,
+      state.furniture,
+      state.expansionLevel,
+      nextTier.level,
+    );
+    soundEngine.playUpgradeOrSummary();
+    set({
+      grillLevel: nextTier.level,
+      cash: state.cash - nextTier.cost,
       ...derived,
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
-        message: `Đã mở rộng quán lên ${nextTier.name}! Thêm diện tích sắp xếp bàn ghế.`,
+        message: `Đã nâng cấp ${nextTier.name}! Tổng công suất: ${derived.grills.length} vỉ.`,
+      },
+    });
+  },
+
+  upgradeWarmingTrayCapacity: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const nextTier = WARMING_TRAY_TIERS.find(
+      (t) => t.level === state.warmingTrayLevel + 1,
+    );
+    if (!nextTier) return;
+    if (state.cash < nextTier.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn nâng cấp ${nextTier.name} (${formatVND(nextTier.cost)}).`,
+        },
+      });
+      return;
+    }
+    soundEngine.playUpgradeOrSummary();
+    set({
+      warmingTrayLevel: nextTier.level,
+      cash: state.cash - nextTier.cost,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nâng cấp ${nextTier.name}!`,
+      },
+    });
+  },
+
+  buyDoubleToppingCabinet: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' || state.hasDoubleToppingCabinet) return;
+    if (state.cash < DOUBLE_TOPPING_CABINET_UPGRADE.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn mua ${DOUBLE_TOPPING_CABINET_UPGRADE.name}.`,
+        },
+      });
+      return;
+    }
+    soundEngine.playUpgradeOrSummary();
+    set({
+      hasDoubleToppingCabinet: true,
+      cash: state.cash - DOUBLE_TOPPING_CABINET_UPGRADE.cost,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã lắp ${DOUBLE_TOPPING_CABINET_UPGRADE.name} (+30% tốc độ lắp dĩa & mở khóa Lắp nhanh)!`,
+      },
+    });
+  },
+
+  buyBackupGenerator: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' || state.hasGenerator) return;
+    if (state.cash < BACKUP_GENERATOR_UPGRADE.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn mua ${BACKUP_GENERATOR_UPGRADE.name}.`,
+        },
+      });
+      return;
+    }
+    soundEngine.playUpgradeOrSummary();
+    set({
+      hasGenerator: true,
+      cash: state.cash - BACKUP_GENERATOR_UPGRADE.cost,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã trang bị ${BACKUP_GENERATOR_UPGRADE.name}! Miễn nhiễm sự cố Cúp điện luân phiên.`,
+      },
+    });
+  },
+
+  activateCampaign: (campaignId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const def = MARKETING_CAMPAIGNS.find((c) => c.id === campaignId);
+    if (!def) return;
+
+    const alreadyActive = state.activeCampaigns.some(
+      (c) => c.id === campaignId && c.remainingDays > 0,
+    );
+    if (alreadyActive) {
+      soundEngine.playPop(340);
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: `Chiến dịch "${def.name}" vẫn đang hoạt động.`,
+        },
+      });
+      return;
+    }
+
+    if (state.cash < def.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn chạy "${def.name}" (${formatVND(def.cost)}).`,
+        },
+      });
+      return;
+    }
+
+    const nextCampaigns: ActiveCampaignState[] = [
+      ...state.activeCampaigns.filter((c) => c.id !== campaignId),
+      { id: campaignId, remainingDays: def.durationDays },
+    ];
+    const nextMarketing = computeMarketingEffects(
+      nextCampaigns,
+      state.brandUpgrades,
+    );
+    const nextRep = Math.min(
+      ECONOMY_CONFIG.maxReputation,
+      Number((state.reputation + def.reputationInstantBonus).toFixed(2)),
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      state.shopEffects,
+      state.expansionLevel,
+      nextMarketing,
+      nextRep,
+    );
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - def.cost,
+      reputation: nextRep,
+      activeCampaigns: nextCampaigns,
+      marketingEffects: nextMarketing,
+      specialComboChance: nextSpecialCombo,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã kích hoạt chiến dịch ${def.name} (${def.effectSummary})!`,
+      },
+    });
+  },
+
+  buyBrandUpgrade: (upgradeId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    if (state.brandUpgrades.includes(upgradeId)) return;
+    const def = BRAND_UPGRADES.find((b) => b.id === upgradeId);
+    if (!def) return;
+    if (state.cash < def.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn đầu tư "${def.name}" (${formatVND(def.cost)}).`,
+        },
+      });
+      return;
+    }
+
+    const nextBrands = [...state.brandUpgrades, upgradeId];
+    const nextMarketing = computeMarketingEffects(
+      state.activeCampaigns,
+      nextBrands,
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      state.shopEffects,
+      state.expansionLevel,
+      nextMarketing,
+      state.reputation,
+    );
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - def.cost,
+      brandUpgrades: nextBrands,
+      marketingEffects: nextMarketing,
+      specialComboChance: nextSpecialCombo,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã đầu tư thương hiệu: ${def.name} (${def.effectSummary})!`,
+      },
+    });
+  },
+
+  buyIngredient: (id, quantity) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' || quantity <= 0) return;
+    const unitPrice = state.marketPrices[id].price;
+    const totalCost = unitPrice * quantity;
+    if (state.cash < totalCost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Không đủ tiền nhập ${quantity} ${MARKET_INGREDIENTS.find((i) => i.id === id)?.name} (${formatVND(totalCost)}).`,
+        },
+      });
+      return;
+    }
+
+    soundEngine.playPop(560);
+    set({
+      cash: state.cash - totalCost,
+      inventory: {
+        ...state.inventory,
+        [id]: state.inventory[id] + quantity,
+      },
+      dayStats: {
+        ...state.dayStats,
+        ingredientCost: state.dayStats.ingredientCost + totalCost,
+      },
+    });
+  },
+
+  quickRestockRecommended: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+
+    const targetQty = Math.min(
+      60,
+      14 + state.tables.length * 4 + (state.expansionLevel - 1) * 6,
+    );
+    let remainingCash = state.cash;
+    let totalSpent = 0;
+    const nextInv = { ...state.inventory };
+
+    for (const ing of MARKET_INGREDIENTS) {
+      const needed = Math.max(0, targetQty - nextInv[ing.id]);
+      if (needed <= 0) continue;
+      const unitPrice = state.marketPrices[ing.id].price;
+      const affordableQty = Math.min(needed, Math.floor(remainingCash / unitPrice));
+      if (affordableQty <= 0) continue;
+      const cost = affordableQty * unitPrice;
+      nextInv[ing.id] += affordableQty;
+      remainingCash -= cost;
+      totalSpent += cost;
+    }
+
+    if (totalSpent === 0) {
+      soundEngine.playPop(360);
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: `Kho nguyên liệu đã đạt mức khuyến nghị (~${targetQty} phần/món) hoặc hết vốn nhập thêm.`,
+        },
+      });
+      return;
+    }
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: remainingCash,
+      inventory: nextInv,
+      dayStats: {
+        ...state.dayStats,
+        ingredientCost: state.dayStats.ingredientCost + totalSpent,
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nhập nhanh nguyên liệu theo sức chứa quán (-${formatVND(totalSpent)}).`,
+      },
+    });
+  },
+
+  hireStaff: (role) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const tierInfo = getExpansionTier(state.expansionLevel);
+    if (state.staff.length >= tierInfo.maxStaff) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Đã đủ ${tierInfo.maxStaff} nhân viên tối đa ở ${tierInfo.shortName}. Hãy Mở rộng Quán để tuyển thêm!`,
+        },
+      });
+      return;
+    }
+
+    const def = STAFF_CATALOG[role];
+    const sameRoleCount = state.staff.filter((s) => s.role === role).length;
+    const newMember: StaffMemberEntity = {
+      id: `staff-${role}-${nextEntityId++}`,
+      role,
+      name: `${def.name} #${sameRoleCount + 1}`,
+      level: 1,
+      dailySalary: def.dailySalary,
+      x: 2,
+      y: 3,
+      homeX: 2,
+      homeY: 3,
+      fsmState: 'IDLE',
+      carryingOrderId: null,
+      carryingItems: null,
+      path: [],
+      pathIndex: 0,
+      actionCooldown: 0.3,
+      walkPhase: 0,
+    };
+
+    const counter = state.fixtures.find((f) => f.type === 'counter');
+    const firstGrill = state.grills[0];
+    const positioned = getStaffHomePositions({
+      staff: [...state.staff, newMember],
+      counterPos: counter ? { x: counter.x, y: counter.y } : { x: 1, y: 1 },
+      grillPos: firstGrill ? { x: firstGrill.x, y: firstGrill.y } : { x: 6, y: 1 },
+      pathGrid: state.pathGrid,
+    });
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      staff: positioned,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã tuyển ${newMember.name} (Lương ${formatVND(def.dailySalary)}/ngày trừ cuối ngày).`,
+      },
+    });
+  },
+
+  fireStaff: (staffId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const member = state.staff.find((s) => s.id === staffId);
+    if (!member) return;
+    soundEngine.playPop(340);
+    set({
+      staff: state.staff.filter((s) => s.id !== staffId),
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'info',
+        message: `Đã cho ${member.name} nghỉ việc.`,
+      },
+    });
+  },
+
+  upgradeStaff: (staffId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const idx = state.staff.findIndex((s) => s.id === staffId);
+    if (idx === -1) return;
+    const member = state.staff[idx];
+    const cost = getStaffUpgradeCost(member);
+    if (cost === null) return;
+    if (state.cash < cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn đào tạo ${member.name} lên Cấp ${member.level + 1} (${formatVND(cost)}).`,
+        },
+      });
+      return;
+    }
+
+    const nextStaff = state.staff.map((s, i) =>
+      i === idx ? { ...s, level: (s.level + 1) as 1 | 2 | 3 } : s,
+    );
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - cost,
+      staff: nextStaff,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nâng cấp ${member.name} lên Cấp ${member.level + 1}!`,
       },
     });
   },
@@ -1060,6 +1846,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const counter = state.fixtures.find((f) => f.type === 'counter');
+    const firstGrill = state.grills[0];
+    const positionedStaff = getStaffHomePositions({
+      staff: state.staff,
+      counterPos: counter ? { x: counter.x, y: counter.y } : { x: 1, y: 1 },
+      grillPos: firstGrill ? { x: firstGrill.x, y: firstGrill.y } : { x: 6, y: 1 },
+      pathGrid: state.pathGrid,
+    });
+
     soundEngine.playDoorBell();
     set({
       phase: 'PLAYING',
@@ -1068,19 +1863,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedFurnitureId: null,
       movingFurnitureId: null,
       layoutValidation: validation,
+      staff: positionedStaff,
+      readyPlates: [],
       gameMinutes: ECONOMY_CONFIG.dayStartMinute,
       displayMinute: ECONOMY_CONFIG.dayStartMinute,
       peakLabel: null,
-      spawnTimer: 1.3,
+      spawnTimer: 1.2,
+      shipperSpawnTimer: 9,
+      reviewerSpawnTimer: 20 + Math.random() * 14,
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
-        message: `Mở cửa Ngày ${state.day} lúc 06:30! Bắt đầu nướng sườn đón khách.`,
+        message: `Mở cửa Ngày ${state.day} lúc 06:30! (${state.dailyEvent.title})`,
       },
     });
   },
 
-  // --- Kitchen & Service Interactions (Phase 1 mechanics preserved) ---
+  // --- Kitchen & Service Interactions ---
 
   interactGrillByIndex: (index) => {
     const grill = get().grills[index];
@@ -1099,14 +1898,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const target = nextGrills[idx];
 
     if (target.status === 'empty') {
-      const porkCost = ECONOMY_CONFIG.rawPorkCost;
-      if (state.cash < porkCost) {
+      const hasStock = state.inventory.suon > 0;
+      const emergencyCost = Math.round((state.marketPrices.suon.price * 1.35) / 500) * 500;
+      if (!hasStock && state.cash < emergencyCost) {
         soundEngine.playError();
         set({
           feedback: {
             id: nextFeedbackId++,
             tone: 'error',
-            message: `Không đủ tiền mua sườn tươi (${formatVND(porkCost)}).`,
+            message: `Kho hết sườn và không đủ tiền mua gấp (${formatVND(emergencyCost)}).`,
           },
         });
         return;
@@ -1119,24 +1919,31 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       spawnParticleBurst(state.particles, target.x + 0.5, target.y + 0.5, 'smoke', 6, '#F5EFE6');
       pushFloatingText(
         state.floatingTexts,
-        `-${formatVND(porkCost)}`,
+        hasStock ? '-1 Sườn kho' : `-${formatVND(emergencyCost)}`,
         target.x + 0.5,
         target.y + 0.2,
-        '#FDBA74',
-        'Đặt sườn',
+        hasStock ? '#FDE68A' : '#FCA5A5',
+        hasStock ? 'Đặt sườn' : 'Mua gấp (+35%)',
       );
 
       set({
         grills: nextGrills,
-        cash: state.cash - porkCost,
-        dayStats: {
-          ...state.dayStats,
-          ingredientCost: state.dayStats.ingredientCost + porkCost,
-        },
+        cash: hasStock ? state.cash : state.cash - emergencyCost,
+        inventory: hasStock
+          ? { ...state.inventory, suon: state.inventory.suon - 1 }
+          : state.inventory,
+        dayStats: hasStock
+          ? state.dayStats
+          : {
+              ...state.dayStats,
+              ingredientCost: state.dayStats.ingredientCost + emergencyCost,
+            },
         feedback: {
           id: nextFeedbackId++,
-          tone: 'info',
-          message: `Đang nướng sườn trên ${target.label}. Chờ vàng thơm để gắp ra khay!`,
+          tone: hasStock ? 'info' : 'warning',
+          message: hasStock
+            ? `Đang nướng sườn trên ${target.label} (còn ${state.inventory.suon - 1} miếng trong kho).`
+            : `Kho hết sườn! Đã mua gấp 1 miếng (${formatVND(emergencyCost)}).`,
         },
       });
       return;
@@ -1155,7 +1962,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     if (target.status === 'golden') {
-      const maxCap = getWarmingTrayCapacity(state.upgrades, state.furniture);
+      const maxCap = getWarmingTrayCapacity(
+        state.upgrades,
+        state.furniture,
+        state.warmingTrayLevel,
+      );
       if (state.warmingTrayCount >= maxCap) {
         soundEngine.playError();
         set({
@@ -1254,7 +2065,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ selectedCustomerId: null, plateDraft: ['com'] });
       return;
     }
-    const customer = state.customers.find((c) => c.id === customerId && c.status === 'seated');
+    const customer = state.customers.find(
+      (c) => c.id === customerId && c.status === 'seated' && !c.inDelivery,
+    );
     if (!customer) return;
 
     soundEngine.playPop(540);
@@ -1266,7 +2079,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   selectNextWaitingCustomer: () => {
     const state = get();
-    const seated = state.customers.filter((c) => c.status === 'seated');
+    const seated = state.customers.filter((c) => c.status === 'seated' && !c.inDelivery);
     if (seated.length === 0) {
       set({ selectedCustomerId: null, plateDraft: ['com'] });
       return;
@@ -1289,7 +2102,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         feedback: {
           id: nextFeedbackId++,
           tone: 'info',
-          message: 'Hãy bấm chọn một vị khách đang ngồi bàn trước khi lắp ráp dĩa cơm.',
+          message: 'Hãy bấm chọn một vị khách đang đợi trước khi lắp ráp dĩa cơm.',
         },
       });
       return;
@@ -1302,7 +2115,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         feedback: {
           id: nextFeedbackId++,
           tone: 'warning',
-          message: 'Khay giữ nóng đang hết sườn! Nướng vàng thơm (55–85%) rồi gắp ra khay trước.',
+          message: 'Khay giữ nóng đang hết sườn! Nướng vàng thơm rồi gắp ra khay trước.',
         },
       });
       return;
@@ -1316,6 +2129,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ plateDraft: nextDraft });
   },
 
+  quickAssembleSelectedOrder: () => {
+    const state = get();
+    if (state.phase !== 'PLAYING' || !state.hasDoubleToppingCabinet) return;
+    if (!state.selectedCustomerId) return;
+    const customer = state.customers.find(
+      (c) => c.id === state.selectedCustomerId && c.status === 'seated' && !c.inDelivery,
+    );
+    if (!customer) return;
+
+    if (customer.orderItems.includes('suon') && state.warmingTrayCount <= 0) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: 'Khay giữ nóng đang hết sườn chín để lắp nhanh đơn này!',
+        },
+      });
+      return;
+    }
+
+    soundEngine.playPop(640);
+    set({
+      plateDraft: [...customer.orderItems],
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'info',
+        message: 'Tủ kính Topping Đôi đã lắp nhanh đúng món! Bấm Enter để giao.',
+      },
+    });
+  },
+
   resetPlateDraft: () => {
     soundEngine.playPop(340);
     set({ plateDraft: ['com'] });
@@ -1327,7 +2172,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!state.selectedCustomerId) return;
 
     const custIndex = state.customers.findIndex(
-      (c) => c.id === state.selectedCustomerId && c.status === 'seated',
+      (c) => c.id === state.selectedCustomerId && c.status === 'seated' && !c.inDelivery,
     );
     if (custIndex === -1) {
       set({ selectedCustomerId: null, plateDraft: ['com'] });
@@ -1370,9 +2215,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.cameraShake = 5;
       pushFloatingText(state.floatingTexts, 'Sai món!', customer.x, customer.y - 0.8, '#F87171');
 
+      const repPenalty = customer.group === 'reviewer' ? 0.5 : 0.06;
       const nextRep = Math.max(
         ECONOMY_CONFIG.minReputation,
-        Number((state.reputation - 0.06).toFixed(2)),
+        Number((state.reputation - repPenalty).toFixed(2)),
       );
 
       set({
@@ -1381,41 +2227,130 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         feedback: {
           id: nextFeedbackId++,
           tone: 'error',
-          message: `Chưa đúng đơn của ${customer.persona.name}! ${parts.join(' · ')}`,
+          message:
+            customer.group === 'reviewer'
+              ? `Làm sai món của Food Reviewer (-0.5★)! ${parts.join(' · ')}`
+              : `Chưa đúng đơn của ${customer.persona.name}! ${parts.join(' · ')}`,
         },
       });
       return;
     }
 
-    // EXACT MATCH! Calculate revenue, assembly cost, tip (with Phase 2 table & ambiance bonuses)
+    // Deduct inventory at prep/counter (or emergency rush restock if an ingredient hit 0)
+    const reqIngredients = getRequiredPlateIngredients(draft);
+    const nextInv = { ...state.inventory };
+    let emergencySpend = 0;
+    for (const ingId of reqIngredients) {
+      if (nextInv[ingId] > 0) {
+        nextInv[ingId] -= 1;
+      } else {
+        const rushPrice =
+          Math.round((state.marketPrices[ingId].price * 1.35) / 500) * 500;
+        if (state.cash - emergencySpend < rushPrice) {
+          soundEngine.playError();
+          set({
+            feedback: {
+              id: nextFeedbackId++,
+              tone: 'error',
+              message: `Kho đã hết ${MARKET_INGREDIENTS.find((m) => m.id === ingId)?.name} và không đủ tiền mua gấp!`,
+            },
+          });
+          return;
+        }
+        emergencySpend += rushPrice;
+      }
+    }
+
+    // Check if an IDLE Waiter AI can carry the assembled plate via A* to the table/takeout
+    const idleWaiterIdx = state.staff.findIndex(
+      (s) => s.role === 'waiter' && s.fsmState === 'IDLE',
+    );
+
+    if (idleWaiterIdx !== -1) {
+      const nextCustomers = state.customers.map((c, idx) =>
+        idx === custIndex ? { ...c, inDelivery: true } : c,
+      );
+      const waiter = state.staff[idleWaiterIdx];
+      const deliveryPath = buildStaffWaypoints(
+        state.pathGrid,
+        { x: waiter.x, y: waiter.y },
+        { x: customer.x, y: customer.y },
+      );
+
+      const nextStaff = state.staff.map((s, idx) =>
+        idx === idleWaiterIdx
+          ? {
+              ...s,
+              fsmState: 'SERVE_ORDER' as const,
+              carryingOrderId: customer.id,
+              carryingItems: [...draft],
+              path: deliveryPath,
+              pathIndex: 0,
+            }
+          : s,
+      );
+
+      const nextWaiting = nextCustomers.find(
+        (c) => c.status === 'seated' && !c.inDelivery,
+      );
+
+      soundEngine.playPop(620);
+      set({
+        cash: state.cash - emergencySpend,
+        inventory: nextInv,
+        warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
+        customers: nextCustomers,
+        staff: nextStaff,
+        selectedCustomerId: nextWaiting ? nextWaiting.id : null,
+        plateDraft: ['com'],
+        dayStats:
+          emergencySpend > 0
+            ? {
+                ...state.dayStats,
+                ingredientCost: state.dayStats.ingredientCost + emergencySpend,
+              }
+            : state.dayStats,
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: `${waiter.name} đang bưng dĩa tới cho ${customer.persona.name}!`,
+        },
+      });
+      return;
+    }
+
+    // Instant manual delivery when no idle Waiter AI is available
     const orderPrice = calculateOrderPrice(draft);
-    const assemblyCost = calculateAssemblyCost(draft);
     const patienceRatio = customer.patience / customer.maxPatience;
     const table = state.tables.find((t) => t.id === customer.tableId);
     const effects = state.shopEffects;
+    const mkt = state.marketingEffects;
 
     const speedTipRate =
       (patienceRatio >= 0.55 ? 0.15 : patienceRatio >= 0.25 ? 0.1 : 0.05) +
       effects.altarTipRateBonus;
     let tipRaw = orderPrice * speedTipRate;
-    if (usesPork) {
-      tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
-    }
-    if (state.upgrades.includes('honey_marinade')) {
-      tipRaw *= 1.15;
-    }
-    if (effects.ambianceTipBonus > 0) {
-      tipRaw *= 1 + effects.ambianceTipBonus;
-    }
-    if (table?.variant === 'table_vintage') {
-      tipRaw *= 1.15;
-    }
+    if (usesPork) tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
+    if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
+    if (effects.ambianceTipBonus > 0) tipRaw *= 1 + effects.ambianceTipBonus;
+    if (mkt.tipMultiplierBonus > 0) tipRaw *= 1 + mkt.tipMultiplierBonus;
+    if (table?.variant === 'table_vintage') tipRaw *= 1.15;
     const tip = Math.max(usesPork ? 3_000 : 1_000, Math.round(tipRaw / 1000) * 1000);
 
-    const repBaseGain = patienceRatio >= 0.55 ? 0.14 : patienceRatio >= 0.25 ? 0.09 : 0.05;
-    const repGain = state.upgrades.includes('golden_cabinet')
+    const repBaseGain =
+      customer.group === 'reviewer'
+        ? 0.4
+        : patienceRatio >= 0.55
+          ? 0.14
+          : patienceRatio >= 0.25
+            ? 0.09
+            : 0.05;
+    let repGain = state.upgrades.includes('golden_cabinet')
       ? repBaseGain * 1.25
       : repBaseGain;
+    if (mkt.reputationGainBonus > 0 && customer.group !== 'reviewer') {
+      repGain *= 1 + mkt.reputationGainBonus;
+    }
     const nextRep = Math.min(
       ECONOMY_CONFIG.maxReputation,
       Number((state.reputation + repGain).toFixed(2)),
@@ -1425,9 +2360,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       idx === custIndex
         ? {
             ...c,
-            status: 'eating' as CustomerStatus,
-            eatTimer: 4.5,
+            status: (c.isTakeout ? 'leaving' : 'eating') as CustomerStatus,
+            eatTimer: c.isTakeout ? 0 : 4.5,
             servedItems: [...draft],
+            path: c.isTakeout
+              ? buildCustomerWaypoints(
+                  state.pathGrid,
+                  { x: c.x, y: c.y },
+                  {
+                    x: Math.floor(
+                      (state.fixtures.find((f) => f.type === 'door')?.x ??
+                        state.gridWidth / 2),
+                    ),
+                    y: Math.min(
+                      state.gridHeight - 1,
+                      Math.floor(
+                        state.fixtures.find((f) => f.type === 'door')?.y ??
+                          state.gridHeight - 1,
+                      ),
+                    ),
+                  },
+                  {
+                    x:
+                      (state.fixtures.find((f) => f.type === 'door')?.x ??
+                        state.gridWidth / 2 - 1) + 1,
+                    y:
+                      (state.fixtures.find((f) => f.type === 'door')?.y ??
+                        state.gridHeight - 1) + 0.65,
+                  },
+                )
+              : c.path,
+            pathIndex: 0,
           }
         : c,
     );
@@ -1436,39 +2399,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const fx = table ? table.plateX : customer.x;
     const fy = table ? table.plateY : customer.y;
 
-    spawnParticleBurst(state.particles, fx, fy, 'star', usesPork ? 12 : 8, '#34D399');
+    spawnParticleBurst(
+      state.particles,
+      fx,
+      fy,
+      'star',
+      customer.group === 'reviewer' ? 16 : usesPork ? 12 : 8,
+      customer.group === 'reviewer' ? '#F472B6' : '#34D399',
+    );
     pushFloatingText(
       state.floatingTexts,
       `+${formatVND(orderPrice + tip)}`,
       fx,
       fy - 0.5,
       '#6EE7B7',
-      usesPork ? `Tip x1.2 (+${formatVND(tip)})` : `Tip +${formatVND(tip)}`,
+      customer.group === 'reviewer'
+        ? 'Review 5★! +0.4★ (+30% khách mai)'
+        : usesPork
+          ? `Tip x1.2 (+${formatVND(tip)})`
+          : `Tip +${formatVND(tip)}`,
     );
 
-    const nextWaiting = nextCustomers.find((c) => c.status === 'seated');
+    const nextWaiting = nextCustomers.find(
+      (c) => c.status === 'seated' && !c.inDelivery,
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      state.shopEffects,
+      state.expansionLevel,
+      state.marketingEffects,
+      nextRep,
+    );
 
     set({
-      cash: state.cash + orderPrice + tip - assemblyCost,
+      cash: state.cash + orderPrice + tip - emergencySpend,
       reputation: nextRep,
+      inventory: nextInv,
       warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
       customers: nextCustomers,
       selectedCustomerId: nextWaiting ? nextWaiting.id : null,
       plateDraft: ['com'],
+      specialComboChance: nextSpecialCombo,
+      nextDayReviewerBoost:
+        customer.group === 'reviewer' ? 0.3 : state.nextDayReviewerBoost,
       dayStats: {
         ...state.dayStats,
         revenue: state.dayStats.revenue + orderPrice,
         tips: state.dayStats.tips + tip,
-        ingredientCost: state.dayStats.ingredientCost + assemblyCost,
+        ingredientCost: state.dayStats.ingredientCost + emergencySpend,
         servedCount: state.dayStats.servedCount + 1,
         perfectCount: state.dayStats.perfectCount + 1,
       },
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
-        message: usesPork
-          ? `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip vàng thơm (${formatVND(tip)}).`
-          : `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip ${formatVND(tip)}.`,
+        message:
+          customer.group === 'reviewer'
+            ? `Phục vụ chuẩn Food Reviewer! +0.4★ danh tiếng & +30% khách ngày mai!`
+            : `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip ${formatVND(tip)}.`,
       },
     });
   },
@@ -1503,13 +2490,47 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const nextDay = state.day + 1;
     soundEngine.playUpgradeOrSummary();
 
+    const nextEvent = rollDailyEvent(nextDay);
+    const nextPrices = generateMorningMarketPrices(nextEvent.porkPriceMultiplier);
+
+    // Decrement daily campaign durations
+    const nextCampaigns = state.activeCampaigns
+      .map((c) => ({ ...c, remainingDays: c.remainingDays - 1 }))
+      .filter((c) => c.remainingDays > 0);
+    const nextMarketing = computeMarketingEffects(nextCampaigns, state.brandUpgrades);
+
+    // Apply reviewer boost for today (then reset nextDayReviewerBoost)
+    const reviewerCarryBoost = state.nextDayReviewerBoost;
+    if (reviewerCarryBoost > 0) {
+      nextMarketing.customerBonus += reviewerCarryBoost;
+    }
+
     const resetGrills = state.grills.map((g) => ({
       ...g,
       status: 'empty' as GrillStatus,
       progress: 0,
       pulse: 0,
     }));
-    const maxCap = getWarmingTrayCapacity(state.upgrades, state.furniture);
+    const maxCap = getWarmingTrayCapacity(
+      state.upgrades,
+      state.furniture,
+      state.warmingTrayLevel,
+    );
+    const nextSpecialCombo = recomputeSpecialCombo(
+      state.shopEffects,
+      state.expansionLevel,
+      nextMarketing,
+      state.reputation,
+    );
+
+    const counter = state.fixtures.find((f) => f.type === 'counter');
+    const firstGrill = resetGrills[0];
+    const resetStaff = getStaffHomePositions({
+      staff: state.staff,
+      counterPos: counter ? { x: counter.x, y: counter.y } : { x: 1, y: 1 },
+      grillPos: firstGrill ? { x: firstGrill.x, y: firstGrill.y } : { x: 6, y: 1 },
+      pathGrid: state.pathGrid,
+    });
 
     set({
       phase: 'MORNING_PREP',
@@ -1520,7 +2541,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId: null,
       day: nextDay,
       grills: resetGrills,
+      staff: resetStaff,
+      readyPlates: [],
       warmingTrayCount: Math.min(maxCap, 1),
+      activeCampaigns: nextCampaigns,
+      marketingEffects: nextMarketing,
+      specialComboChance: nextSpecialCombo,
+      dailyEvent: nextEvent,
+      isPowerOutageActive: false,
+      marketPrices: nextPrices,
+      nextDayReviewerBoost: 0,
+      reviewersSpawnedInCycle: nextDay % 2 === 1 ? 0 : state.reviewersSpawnedInCycle,
       gameMinutes: ECONOMY_CONFIG.prepStartMinute,
       displayMinute: ECONOMY_CONFIG.prepStartMinute,
       peakLabel: null,
@@ -1532,11 +2563,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       spawnTimer: 1.5,
       cameraShake: 0,
       hitstopTimer: 0,
-      dayStats: createInitialDayStats(state.cash, state.reputation),
+      dayStats: createInitialDayStats(state.cash, state.reputation, state.expansionLevel),
       feedback: {
         id: nextFeedbackId++,
-        tone: 'info',
-        message: `Chuẩn bị buổi sáng Ngày ${nextDay} (05:30). Mua sắm, trang trí hoặc mở cửa đón khách!`,
+        tone: nextEvent.tone === 'danger' ? 'warning' : 'info',
+        message: `Ngày ${nextDay} (05:30) · ${nextEvent.title}: ${nextEvent.headline}`,
       },
     });
   },
@@ -1555,7 +2586,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.cameraShake = Math.max(0, state.cameraShake - rawDt * 22);
     }
 
-    // Update Floating Texts & Particles even during MORNING_PREP for build polish
     for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
       const ft = state.floatingTexts[i];
       ft.life += rawDt;
@@ -1586,8 +2616,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let nextReputation = state.reputation;
     let dayStatsMutated = false;
     const nextDayStats = { ...state.dayStats };
+    let cashDelta = 0;
+    let nextReviewerBoost = state.nextDayReviewerBoost;
+    let nextTrayCount = state.warmingTrayCount;
+    let nextInventory = state.inventory;
+    let inventoryMutated = false;
 
-    // 1. Advance Game Clock (06:30 -> 21:00)
+    // 1. Advance Game Clock & check Power Outage window
     if (state.gameMinutes < ECONOMY_CONFIG.dayEndMinute) {
       state.gameMinutes = Math.min(
         ECONOMY_CONFIG.dayEndMinute,
@@ -1597,11 +2632,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (roundedMin !== state.displayMinute) {
         state.displayMinute = roundedMin;
         state.peakLabel = getActivePeakPeriod(roundedMin);
+        const outageNow = isMinuteInPowerOutage(
+          state.dailyEvent,
+          roundedMin,
+          state.hasGenerator,
+        );
+        if (outageNow !== state.isPowerOutageActive) {
+          state.isPowerOutageActive = outageNow;
+          pushFloatingText(
+            state.floatingTexts,
+            outageNow ? 'Mất điện!' : 'Có điện lại!',
+            state.gridWidth / 2,
+            state.gridHeight / 2,
+            outageNow ? '#F87171' : '#6EE7B7',
+            outageNow ? 'Quạt/Máy lạnh tạm ngưng' : 'Quạt/Máy lạnh chạy lại',
+          );
+        }
         needsReactSync = true;
       }
     }
 
-    // 2. Update Dynamic Charcoal Grill Slots
+    // 2. Update Charcoal Grill Slots + Assistant Chef AI
     const goldenWindow = getGoldenWindow(state.upgrades);
     const cookRate =
       ECONOMY_CONFIG.grillZones.baseCookRatePerSec *
@@ -1670,7 +2721,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
-    // 3. Spawn Customers (with A* 4-way pathfinding + Phase 2 patience & Full-Topping bonuses)
+    // 2b. Staff AI Tick: Assistant Chef + A* Waiter FSM
+    const maxTrayCap = getWarmingTrayCapacity(
+      state.upgrades,
+      state.furniture,
+      state.warmingTrayLevel,
+    );
     const door = state.fixtures.find((f) => f.type === 'door');
     const doorX = door ? door.x + door.width / 2 : state.gridWidth / 2;
     const doorY = door ? door.y + 0.45 : state.gridHeight - 0.5;
@@ -1681,41 +2737,269 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       y: Math.min(state.gridHeight - 1, Math.floor(exitY)),
     };
 
+    for (const member of state.staff) {
+      if (member.role === 'assistant_chef') {
+        member.actionCooldown -= dt;
+        if (member.actionCooldown > 0) continue;
+        member.actionCooldown = Math.max(0.45, 1.35 - (member.level - 1) * 0.4);
+
+        // Pick up pork in golden sweet spot (65-75%, slightly wider safety net at Lv2-3)
+        const minPick = member.level >= 2 ? 62 : 65;
+        const maxPick = member.level >= 2 ? 80 : 75;
+        const goldenSlot = state.grills.find(
+          (g) => g.status === 'golden' && g.progress >= minPick && g.progress <= maxPick,
+        );
+        if (goldenSlot && nextTrayCount < maxTrayCap) {
+          goldenSlot.status = 'empty';
+          goldenSlot.progress = 0;
+          goldenSlot.pulse = 1;
+          nextTrayCount += 1;
+          soundEngine.playPickUpPork();
+          spawnParticleBurst(
+            state.particles,
+            goldenSlot.x + 0.5,
+            goldenSlot.y + 0.5,
+            'star',
+            6,
+            '#FCD34D',
+          );
+          pushFloatingText(
+            state.floatingTexts,
+            'Phụ bếp gắp!',
+            goldenSlot.x + 0.5,
+            goldenSlot.y + 0.1,
+            '#FDE68A',
+          );
+          needsReactSync = true;
+          continue;
+        }
+
+        // Place new raw pork onto empty grill if inventory.suon > 0
+        const emptySlot = state.grills.find((g) => g.status === 'empty');
+        if (emptySlot && nextInventory.suon > 0) {
+          if (!inventoryMutated) {
+            nextInventory = { ...nextInventory };
+            inventoryMutated = true;
+          }
+          nextInventory.suon -= 1;
+          emptySlot.status = 'raw';
+          emptySlot.progress = 0;
+          emptySlot.pulse = 1;
+          soundEngine.playSizzle('normal');
+          spawnParticleBurst(
+            state.particles,
+            emptySlot.x + 0.5,
+            emptySlot.y + 0.5,
+            'smoke',
+            4,
+            '#F5EFE6',
+          );
+          needsReactSync = true;
+        }
+      } else if (member.role === 'waiter') {
+        const waiterSpeed = dt * (4.3 + (member.level - 1) * 0.85);
+        if (member.fsmState === 'SERVE_ORDER') {
+          const wp = member.path[member.pathIndex];
+          if (!wp) {
+            // Arrived at target customer! Complete order delivery
+            const custIdx = state.customers.findIndex(
+              (c) => c.id === member.carryingOrderId,
+            );
+            if (custIdx !== -1 && member.carryingItems) {
+              const cust = state.customers[custIdx];
+              const draft = member.carryingItems;
+              const usesPork = draft.includes('suon');
+              const orderPrice = calculateOrderPrice(draft);
+              const patienceRatio = cust.patience / cust.maxPatience;
+              const table = state.tables.find((t) => t.id === cust.tableId);
+
+              const speedTipRate =
+                (patienceRatio >= 0.55 ? 0.15 : patienceRatio >= 0.25 ? 0.1 : 0.05) +
+                state.shopEffects.altarTipRateBonus;
+              let tipRaw = orderPrice * speedTipRate;
+              if (usesPork) tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
+              if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
+              if (state.shopEffects.ambianceTipBonus > 0) {
+                tipRaw *= 1 + state.shopEffects.ambianceTipBonus;
+              }
+              if (state.marketingEffects.tipMultiplierBonus > 0) {
+                tipRaw *= 1 + state.marketingEffects.tipMultiplierBonus;
+              }
+              if (table?.variant === 'table_vintage') tipRaw *= 1.15;
+              const tip = Math.max(
+                usesPork ? 3_000 : 1_000,
+                Math.round(tipRaw / 1000) * 1000,
+              );
+
+              const repBaseGain =
+                cust.group === 'reviewer'
+                  ? 0.4
+                  : patienceRatio >= 0.55
+                    ? 0.14
+                    : patienceRatio >= 0.25
+                      ? 0.09
+                      : 0.05;
+              let repGain = state.upgrades.includes('golden_cabinet')
+                ? repBaseGain * 1.25
+                : repBaseGain;
+              if (
+                state.marketingEffects.reputationGainBonus > 0 &&
+                cust.group !== 'reviewer'
+              ) {
+                repGain *= 1 + state.marketingEffects.reputationGainBonus;
+              }
+              nextReputation = Math.min(
+                ECONOMY_CONFIG.maxReputation,
+                Number((nextReputation + repGain).toFixed(2)),
+              );
+              if (cust.group === 'reviewer') {
+                nextReviewerBoost = 0.3;
+              }
+
+              cust.status = cust.isTakeout ? 'leaving' : 'eating';
+              cust.eatTimer = cust.isTakeout ? 0 : 4.5;
+              cust.servedItems = [...draft];
+              cust.inDelivery = false;
+              if (cust.isTakeout) {
+                cust.path = buildCustomerWaypoints(
+                  state.pathGrid,
+                  { x: cust.x, y: cust.y },
+                  exitTile,
+                  { x: exitX, y: exitY },
+                );
+                cust.pathIndex = 0;
+              }
+
+              soundEngine.playServeSuccess(usesPork);
+              const fx = table ? table.plateX : cust.x;
+              const fy = table ? table.plateY : cust.y;
+              spawnParticleBurst(state.particles, fx, fy, 'star', 10, '#34D399');
+              pushFloatingText(
+                state.floatingTexts,
+                `+${formatVND(orderPrice + tip)}`,
+                fx,
+                fy - 0.5,
+                '#6EE7B7',
+                cust.group === 'reviewer' ? 'Review 5★! +0.4★' : `Chạy bàn giao · Tip +${formatVND(tip)}`,
+              );
+
+              cashDelta += orderPrice + tip;
+              nextDayStats.revenue += orderPrice;
+              nextDayStats.tips += tip;
+              nextDayStats.servedCount += 1;
+              nextDayStats.perfectCount += 1;
+              dayStatsMutated = true;
+            }
+
+            // Transition FSM back to IDLE and walk back to counter home
+            member.fsmState = 'IDLE';
+            member.carryingOrderId = null;
+            member.carryingItems = null;
+            member.path = buildStaffWaypoints(
+              state.pathGrid,
+              { x: member.x, y: member.y },
+              { x: member.homeX, y: member.homeY },
+            );
+            member.pathIndex = 0;
+            needsReactSync = true;
+          } else {
+            const dx = wp.x - member.x;
+            const dy = wp.y - member.y;
+            const dist = Math.hypot(dx, dy);
+            member.walkPhase += dt * 13;
+            if (dist <= waiterSpeed) {
+              member.x = wp.x;
+              member.y = wp.y;
+              member.pathIndex += 1;
+            } else {
+              member.x += (dx / dist) * waiterSpeed;
+              member.y += (dy / dist) * waiterSpeed;
+            }
+          }
+        } else {
+          // IDLE: walk back home if away from counter
+          const wp = member.path[member.pathIndex];
+          if (wp) {
+            const dx = wp.x - member.x;
+            const dy = wp.y - member.y;
+            const dist = Math.hypot(dx, dy);
+            member.walkPhase += dt * 11;
+            if (dist <= waiterSpeed) {
+              member.x = wp.x;
+              member.y = wp.y;
+              member.pathIndex += 1;
+            } else {
+              member.x += (dx / dist) * waiterSpeed;
+              member.y += (dy / dist) * waiterSpeed;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Spawn Customers (Dine-in Regular/Office, Shipper, & Food Reviewer)
     const isOpen = state.gameMinutes < ECONOMY_CONFIG.dayEndMinute;
+    const isPeak = getActivePeakPeriod(state.gameMinutes) !== null;
+    const tierInfo = getExpansionTier(state.expansionLevel);
+    const mkt = state.marketingEffects;
+
+    // Calculate effective patience multiplier (fans/AC disabled during power outage!)
+    const activeAmenityBonus = state.isPowerOutageActive
+      ? 0
+      : state.shopEffects.amenityPatienceBonus;
+    const patienceMultiplier =
+      1 +
+      activeAmenityBonus +
+      state.shopEffects.ambiancePatienceBonus +
+      mkt.patienceBonus +
+      (state.upgrades.includes('iced_tea_fan') ? 0.25 : 0);
+
     if (isOpen) {
+      const repFactor = 1 + (nextReputation - 3.0) * 0.12;
+      const cabinetFactor = state.upgrades.includes('golden_cabinet') ? 1.2 : 1.0;
+      const dayFactor = 1 + Math.min(0.45, (state.day - 1) * 0.1);
+      const tableScaleFactor =
+        state.tables.length > 3
+          ? 1 + Math.min(0.55, (state.tables.length - 3) * 0.12)
+          : 1.0;
+      const expansionTraffic = 1 + tierInfo.walkInBonus;
+      const marketingTraffic = 1 + mkt.customerBonus;
+      const dineInTraffic = state.dailyEvent.dineInTrafficMultiplier;
+
+      // 3a. Dine-in customers
       state.spawnTimer -= dt;
       if (state.spawnTimer <= 0) {
         const occupiedTableIds = new Set(
-          state.customers.filter((c) => c.status !== 'leaving').map((c) => c.tableId),
+          state.customers
+            .filter((c) => !c.isTakeout && c.status !== 'leaving')
+            .map((c) => c.tableId),
         );
         const freeTables = state.tables.filter((t) => !occupiedTableIds.has(t.id));
 
-        const isPeak = getActivePeakPeriod(state.gameMinutes) !== null;
-        const repFactor = 1 + (state.reputation - 3.0) * 0.12;
-        const cabinetFactor = state.upgrades.includes('golden_cabinet') ? 1.2 : 1.0;
-        const dayFactor = 1 + Math.min(0.45, (state.day - 1) * 0.1);
-        const tableScaleFactor =
-          state.tables.length > 3
-            ? 1 + Math.min(0.55, (state.tables.length - 3) * 0.12)
-            : 1.0;
         const baseInterval =
-          11.2 / (repFactor * cabinetFactor * dayFactor * tableScaleFactor);
+          11.2 /
+          (repFactor *
+            cabinetFactor *
+            dayFactor *
+            tableScaleFactor *
+            expansionTraffic *
+            marketingTraffic *
+            dineInTraffic);
         const targetInterval = isPeak ? baseInterval * 0.5 : baseInterval;
 
         if (freeTables.length > 0) {
           const table = freeTables[Math.floor(Math.random() * freeTables.length)];
+          const dineInPool = CUSTOMER_PERSONAS.filter(
+            (p) => p.group === 'regular' || p.group === 'office',
+          );
           const persona =
-            CUSTOMER_PERSONAS[Math.floor(Math.random() * CUSTOMER_PERSONAS.length)];
+            dineInPool[Math.floor(Math.random() * dineInPool.length)];
           const order = generateRandomOrder(
             state.day,
-            state.shopEffects.ambianceFullToppingBonus,
+            state.specialComboChance,
+            persona,
           );
-          const patienceMultiplier =
-            1 +
-            state.shopEffects.totalPatienceBonus +
-            (state.upgrades.includes('iced_tea_fan') ? 0.25 : 0);
           const maxPatience = (isPeak ? 36 : 42) * patienceMultiplier;
-
           const seatTile = table.seatTile ?? {
             x: Math.floor(table.seatX),
             y: Math.floor(table.seatY),
@@ -1727,10 +3011,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             { x: table.seatX, y: table.seatY },
           );
 
-          const newCustomer: CustomerEntity = {
+          state.customers.push({
             id: `cust-${nextEntityId++}`,
             persona,
+            group: persona.group,
             tableId: table.id,
+            isTakeout: false,
+            isSpecialCombo: order.isSpecialCombo,
+            inDelivery: false,
             status: 'entering',
             x: doorX,
             y: doorY,
@@ -1747,20 +3035,166 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             orderNote: order.note,
             servedItems: null,
             angry: false,
-          };
-
-          state.customers.push(newCustomer);
+          });
           soundEngine.playDoorBell();
           needsReactSync = true;
-          state.spawnTimer = Math.max(2.2, targetInterval * (0.82 + Math.random() * 0.36));
+          state.spawnTimer = Math.max(
+            2.0,
+            targetInterval * (0.82 + Math.random() * 0.36),
+          );
         } else {
           state.spawnTimer = 2.0;
         }
       }
+
+      // 3b. Shipper Công Nghệ (does not consume dining tables!)
+      state.shipperSpawnTimer -= dt * state.dailyEvent.shipperTrafficMultiplier;
+      if (state.shipperSpawnTimer <= 0) {
+        const activeShippers = state.customers.filter(
+          (c) => c.isTakeout && c.status !== 'leaving',
+        );
+        const maxShippers = tierInfo.hasTakeoutCounter ? 3 : 2;
+        if (activeShippers.length < maxShippers) {
+          const shipperPool = CUSTOMER_PERSONAS.filter(
+            (p) => p.group === 'shipper',
+          );
+          const persona =
+            shipperPool[Math.floor(Math.random() * shipperPool.length)];
+          const spot = getTakeoutSpot(
+            state.furniture,
+            state.pathGrid,
+            state.gridWidth,
+            state.gridHeight,
+            activeShippers.length,
+          );
+          const order = generateRandomOrder(
+            state.day,
+            state.specialComboChance,
+            persona,
+          );
+          const maxPatience = 38 * patienceMultiplier;
+          const entryPath = buildCustomerWaypoints(
+            state.pathGrid,
+            { x: doorX, y: doorY },
+            spot.spotTile,
+            { x: spot.spotX, y: spot.spotY },
+          );
+
+          state.customers.push({
+            id: `shipper-${nextEntityId++}`,
+            persona,
+            group: 'shipper',
+            tableId: 'takeout',
+            isTakeout: true,
+            isSpecialCombo: order.isSpecialCombo,
+            inDelivery: false,
+            status: 'entering',
+            x: doorX,
+            y: doorY,
+            targetX: spot.spotX,
+            targetY: spot.spotY,
+            path: entryPath,
+            pathIndex: 0,
+            patience: maxPatience,
+            maxPatience,
+            patienceTier: 'green',
+            eatTimer: 0,
+            walkPhase: Math.random() * Math.PI * 2,
+            orderItems: order.items,
+            orderNote: order.note,
+            servedItems: null,
+            angry: false,
+          });
+          soundEngine.playDoorBell();
+          needsReactSync = true;
+        }
+        state.shipperSpawnTimer = Math.max(
+          8,
+          (18 - Math.min(6, state.day)) / (1 + mkt.customerBonus * 0.5),
+        );
+      }
+
+      // 3c. Food Reviewer (1–2 times per 2 days)
+      if (state.reviewersSpawnedInCycle < 2) {
+        state.reviewerSpawnTimer -= dt;
+        if (state.reviewerSpawnTimer <= 0) {
+          const occupiedTableIds = new Set(
+            state.customers
+              .filter((c) => !c.isTakeout && c.status !== 'leaving')
+              .map((c) => c.tableId),
+          );
+          const freeTables = state.tables.filter((t) => !occupiedTableIds.has(t.id));
+          const hasReviewerNow = state.customers.some(
+            (c) => c.group === 'reviewer' && c.status !== 'leaving',
+          );
+          if (freeTables.length > 0 && !hasReviewerNow) {
+            const table = freeTables[0];
+            const persona =
+              CUSTOMER_PERSONAS.find((p) => p.group === 'reviewer') ??
+              CUSTOMER_PERSONAS[0];
+            const order = generateRandomOrder(
+              state.day,
+              Math.max(0.5, state.specialComboChance),
+              persona,
+            );
+            const maxPatience = 44 * patienceMultiplier;
+            const seatTile = table.seatTile ?? {
+              x: Math.floor(table.seatX),
+              y: Math.floor(table.seatY),
+            };
+            const entryPath = buildCustomerWaypoints(
+              state.pathGrid,
+              { x: doorX, y: doorY },
+              seatTile,
+              { x: table.seatX, y: table.seatY },
+            );
+
+            state.customers.push({
+              id: `reviewer-${nextEntityId++}`,
+              persona,
+              group: 'reviewer',
+              tableId: table.id,
+              isTakeout: false,
+              isSpecialCombo: order.isSpecialCombo,
+              inDelivery: false,
+              status: 'entering',
+              x: doorX,
+              y: doorY,
+              targetX: table.seatX,
+              targetY: table.seatY,
+              path: entryPath,
+              pathIndex: 0,
+              patience: maxPatience,
+              maxPatience,
+              patienceTier: 'green',
+              eatTimer: 0,
+              walkPhase: Math.random() * Math.PI * 2,
+              orderItems: order.items,
+              orderNote: order.note,
+              servedItems: null,
+              angry: false,
+            });
+            state.reviewersSpawnedInCycle += 1;
+            soundEngine.playDoorBell();
+            pushFloatingText(
+              state.floatingTexts,
+              'Food Reviewer tới!',
+              doorX,
+              doorY - 0.5,
+              '#F472B6',
+              'Cẩn thận đơn này!',
+            );
+            needsReactSync = true;
+          }
+          state.reviewerSpawnTimer = 55 + Math.random() * 25;
+        }
+      }
     }
 
-    // 4. Update Customers (4-way A* path following, patience decay, eating, leaving)
+    // 4. Update Customers (A* movement, patience decay, eating with Cashier speed, leaving)
+    const cashierSpeedMult = computeCashierTurnoverMultiplier(state.staff);
     let customerRemoved = false;
+
     for (let i = state.customers.length - 1; i >= 0; i--) {
       const c = state.customers[i];
 
@@ -1769,7 +3203,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         const dx = waypoint.x - c.x;
         const dy = waypoint.y - c.y;
         const dist = Math.hypot(dx, dy);
-        const moveStep = dt * 3.1;
+        const moveStep = dt * (c.isTakeout ? 3.5 : 3.1);
         c.walkPhase += dt * 11;
 
         if (dist <= moveStep) {
@@ -1790,7 +3224,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           c.y += (dy / dist) * moveStep;
         }
       } else if (c.status === 'seated') {
-        c.patience = Math.max(0, c.patience - dt);
+        if (!c.inDelivery) {
+          const decayRate = c.group === 'shipper' ? 1.4 : 1.0;
+          c.patience = Math.max(0, c.patience - dt * decayRate);
+        }
         const tier = getPatienceTier(c.patience / c.maxPatience);
         if (tier !== c.patienceTier) {
           c.patienceTier = tier;
@@ -1812,13 +3249,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
           nextDayStats.leftCount += 1;
           dayStatsMutated = true;
+          const repLoss = c.group === 'reviewer' ? 0.5 : 0.2;
           nextReputation = Math.max(
             ECONOMY_CONFIG.minReputation,
-            Number((nextReputation - 0.2).toFixed(2)),
+            Number((nextReputation - repLoss).toFixed(2)),
           );
           if (nextSelectedId === c.id) {
             const another = state.customers.find(
-              (other) => other.id !== c.id && other.status === 'seated',
+              (other) => other.id !== c.id && other.status === 'seated' && !other.inDelivery,
             );
             nextSelectedId = another ? another.id : null;
           }
@@ -1830,12 +3268,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             c.x,
             c.y - 0.8,
             '#F87171',
-            '-0.2 ★',
+            `-${repLoss.toFixed(1)} ★`,
           );
           needsReactSync = true;
         }
       } else if (c.status === 'eating') {
-        c.eatTimer -= dt;
+        c.eatTimer -= dt * cashierSpeedMult;
         if (c.eatTimer <= 0) {
           c.status = 'leaving';
           c.servedItems = null;
@@ -1876,32 +3314,52 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     // 5. Check End of Day (21:00 and all customers gone)
     if (state.gameMinutes >= ECONOMY_CONFIG.dayEndMinute && state.customers.length === 0) {
-      const cashAfterRent = state.cash - ECONOMY_CONFIG.dailyRent;
+      const rentCost = getExpansionTier(state.expansionLevel).dailyRent;
+      const staffSalaryCost = computeTotalDailyPayroll(state.staff);
+      const cashAfterExpenses = state.cash + cashDelta - rentCost - staffSalaryCost;
+      const { nextInventory: spoiledInv, spoiledUnits } = applyEndOfDaySpoilage(
+        nextInventory,
+      );
+
+      nextDayStats.rentCost = rentCost;
+      nextDayStats.staffSalaryCost = staffSalaryCost;
+      nextDayStats.spoiledUnits = spoiledUnits;
+
       soundEngine.playUpgradeOrSummary();
       set({
         phase: 'DAY_SUMMARY',
-        cash: cashAfterRent,
+        cash: cashAfterExpenses,
         reputation: nextReputation,
+        inventory: spoiledInv,
+        warmingTrayCount: nextTrayCount,
         displayMinute: ECONOMY_CONFIG.dayEndMinute,
         peakLabel: null,
+        isPowerOutageActive: false,
         selectedCustomerId: null,
         customers: [],
+        readyPlates: [],
         dayStats: nextDayStats,
+        nextDayReviewerBoost: nextReviewerBoost,
       });
       return;
     }
 
-    // Trigger minimal React sync ONLY when discrete UI state changed
-    if (needsReactSync) {
+    if (needsReactSync || cashDelta !== 0 || inventoryMutated) {
       set({
+        cash: state.cash + cashDelta,
         displayMinute: state.displayMinute,
         peakLabel: state.peakLabel,
+        isPowerOutageActive: state.isPowerOutageActive,
         reputation: nextReputation,
+        warmingTrayCount: nextTrayCount,
+        inventory: inventoryMutated ? nextInventory : state.inventory,
         selectedCustomerId: nextSelectedId,
         plateDraft: nextSelectedId !== state.selectedCustomerId ? ['com'] : state.plateDraft,
         grills: state.grills.map((g) => ({ ...g })),
+        staff: state.staff.map((s) => ({ ...s })),
         customers: customerRemoved ? [...state.customers] : [...state.customers],
         dayStats: dayStatsMutated ? nextDayStats : state.dayStats,
+        nextDayReviewerBoost: nextReviewerBoost,
       });
     }
   },

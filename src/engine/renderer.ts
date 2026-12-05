@@ -9,6 +9,7 @@ import {
 } from '../data/furniture';
 import { ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
 import { canPlaceFurnitureAt } from './pathfinding';
+import { STAFF_CATALOG, StaffMemberEntity } from './staffAI';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
 
 export interface HoverTarget {
@@ -267,15 +268,31 @@ export function renderShopCanvas(
     drawBuildSelectionAndWarnings(ctx, tile, state, buildHover);
   }
 
-  // 7. Customers (sorted by Y for clean 2D overlap depth)
-  const sortedCustomers = [...state.customers].sort((a, b) => a.y - b.y);
-  for (const c of sortedCustomers) {
-    const isSelected = c.id === state.selectedCustomerId;
-    const isHovered = hover.kind === 'customer' && hover.id === c.id;
-    drawCustomer(ctx, c, tile, state, isSelected, isHovered);
+  // 7. Customers & AI Staff (sorted by Y for clean 2D overlap depth)
+  type DepthActor =
+    | { kind: 'customer'; y: number; entity: CustomerEntity }
+    | { kind: 'staff'; y: number; entity: StaffMemberEntity };
+
+  const actors: DepthActor[] = [
+    ...state.customers.map((entity) => ({ kind: 'customer' as const, y: entity.y, entity })),
+    ...(state.phase === 'PLAYING' || state.phase === 'PAUSED'
+      ? state.staff.map((entity) => ({ kind: 'staff' as const, y: entity.y, entity }))
+      : []),
+  ].sort((a, b) => a.y - b.y);
+
+  for (const actor of actors) {
+    if (actor.kind === 'staff') {
+      drawStaffMember(ctx, actor.entity, tile, state);
+    } else {
+      const c = actor.entity;
+      const isSelected = c.id === state.selectedCustomerId;
+      const isHovered = hover.kind === 'customer' && hover.id === c.id;
+      drawCustomer(ctx, c, tile, state, isSelected, isHovered);
+    }
   }
 
   // 8. Order speech bubbles & patience bars
+  const sortedCustomers = [...state.customers].sort((a, b) => a.y - b.y);
   for (const c of sortedCustomers) {
     if (c.status === 'seated') {
       const isSelected = c.id === state.selectedCustomerId;
@@ -349,8 +366,15 @@ export function renderShopCanvas(
     drawBuildGhostPreview(ctx, tile, state, buildHover);
   }
 
-  // 12. Time-of-Day Daylight / Evening Warmth Atmosphere
-  drawDaylightTint(ctx, cols * tile, rows * tile, state.gameMinutes, state.phase === 'MORNING_PREP');
+  // 12. Time-of-Day Daylight / Evening Warmth Atmosphere + Power Outage Tint
+  drawDaylightTint(
+    ctx,
+    cols * tile,
+    rows * tile,
+    state.gameMinutes,
+    state.phase === 'MORNING_PREP',
+    state.isPowerOutageActive,
+  );
 
   ctx.restore();
 }
@@ -483,7 +507,12 @@ function drawBuildModeGrid(
       ? state.furniture.find((f) => f.id === state.movingFurnitureId)?.type ?? null
       : null;
 
-  if (activeType && activeType !== 'door' && FURNITURE_CATALOG[activeType].wallAllowed) {
+  if (
+    activeType &&
+    activeType !== 'door' &&
+    activeType !== 'takeout_counter' &&
+    FURNITURE_CATALOG[activeType].wallAllowed
+  ) {
     for (let x = 0; x < cols; x++) {
       if (isWallProtectedCell(cols, x, 0)) continue;
       ctx.fillStyle = 'rgba(212, 132, 26, 0.16)';
@@ -621,7 +650,8 @@ function drawBuildGhostPreview(
 
   if (!activeType || activeType === 'door') return;
 
-  const def = FURNITURE_CATALOG[activeType];
+  const def =
+    activeType === 'takeout_counter' ? null : FURNITURE_CATALOG[activeType];
   const { width: w, height: h } = getRotatedDimensions(
     activeType,
     state.buildRotation,
@@ -637,7 +667,7 @@ function drawBuildGhostPreview(
     isMainCounter: movingItem?.isMainCounter,
   });
 
-  const affordable = movingItem ? true : state.cash >= def.cost;
+  const affordable = movingItem ? true : def ? state.cash >= def.cost : true;
   const isValid = check.ok && affordable;
   const errorReason = !affordable ? 'Không đủ ngân quỹ' : check.reason;
 
@@ -654,14 +684,14 @@ function drawBuildGhostPreview(
   const ghostItem: PlacedFurnitureItem = {
     id: 'ghost-preview',
     type: activeType,
-    label: movingItem?.label ?? def.name,
+    label: movingItem?.label ?? def?.name ?? 'Quầy Mang Đi',
     x: buildHover.gx,
     y: buildHover.gy,
     rotation: state.buildRotation,
-    purchaseCost: def.cost,
+    purchaseCost: def?.cost ?? 0,
     isMainCounter: movingItem?.isMainCounter,
   };
-  if (def.isTable) {
+  if (def?.isTable) {
     const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
     drawTableItem(
       ctx,
@@ -702,7 +732,7 @@ function drawBuildGhostPreview(
   ctx.setLineDash([]);
 
   // If table, also preview the active seat tile so rotation R is crystal clear
-  if (def.isTable) {
+  if (def?.isTable) {
     const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
     const sx = geom.seatTile.x * tile;
     const sy = geom.seatTile.y * tile;
@@ -764,6 +794,9 @@ function drawPlacedItemByType(
     case 'door':
       drawEntranceDoor(ctx, x, y, pxW, pxH, tile);
       break;
+    case 'takeout_counter':
+      drawTakeoutCounter(ctx, x, y, pxW, pxH, tile);
+      break;
     case 'rice_cabinet':
       if (item.isMainCounter) {
         drawGlassCounter(ctx, x, y, pxW, pxH, tile, state, item.rotation);
@@ -784,10 +817,10 @@ function drawPlacedItemByType(
       drawGrillStation1(ctx, item, tile, state, hover);
       break;
     case 'fan':
-      drawStandingFan(ctx, x, y, tile, item.rotation, state.ambientTime);
+      drawStandingFan(ctx, x, y, tile, item.rotation, state.ambientTime, state.isPowerOutageActive);
       break;
     case 'ac':
-      drawAirConditioner(ctx, x, y, pxW, pxH, tile, item.y === 0, state.ambientTime);
+      drawAirConditioner(ctx, x, y, pxW, pxH, tile, item.y === 0, state.ambientTime, state.isPowerOutageActive);
       break;
     case 'potted_plant':
       drawPottedPlant(ctx, x, y, tile, state.ambientTime, item.x);
@@ -912,7 +945,51 @@ function drawGlassCounter(
   ctx.font = `700 ${Math.round(tile * 0.17)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TỦ CƠM KÍNH', cx + cw / 2, cy + ch - tile * 0.13);
+  ctx.fillText(
+    state.hasDoubleToppingCabinet ? 'TỦ KÍNH TOPPING ĐÔI' : 'TỦ CƠM KÍNH',
+    cx + cw / 2,
+    cy + ch - tile * 0.13,
+  );
+}
+
+function drawTakeoutCounter(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tile: number,
+) {
+  const pad = tile * 0.08;
+  const cx = x + pad;
+  const cy = y + pad;
+  const cw = w - pad * 2;
+  const ch = h - pad * 2;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  drawRoundedRect(ctx, cx + 3, cy + 5, cw, ch, 7);
+  ctx.fill();
+
+  drawRoundedRect(ctx, cx, cy, cw, ch, 7);
+  ctx.fillStyle = '#14532D';
+  ctx.fill();
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Takeout delivery boxes waiting on shelf
+  const boxSize = Math.min(cw, ch) * 0.38;
+  ctx.fillStyle = '#FEF3C7';
+  drawRoundedRect(ctx, cx + cw * 0.18, cy + ch * 0.2, boxSize, boxSize, 3);
+  ctx.fill();
+  drawRoundedRect(ctx, cx + cw * 0.62, cy + ch * 0.2, boxSize, boxSize, 3);
+  ctx.fill();
+
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = `700 ${Math.round(tile * 0.15)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('QUẦY SHIPPER', cx + cw / 2, cy + ch * 0.78);
 }
 
 function drawCompactRiceCabinet(
@@ -1017,7 +1094,8 @@ function drawGrillStation3(
   const glowPulse = 0.78 + 0.22 * Math.sin(state.ambientTime * 4.5);
   const bedPad = tile * 0.1;
   const bedW = sw - bedPad * 2;
-  const bedH = sh - tile * 0.38;
+  const hasTwoRowSlots = stationSlots.length > 3;
+  const bedH = sh - tile * (hasTwoRowSlots ? 0.26 : 0.38);
   drawRoundedRect(ctx, sx + bedPad, sy + bedPad, bedW, bedH, 5);
   const coalGrad = ctx.createLinearGradient(sx, sy, sx, sy + bedH);
   coalGrad.addColorStop(0, `rgba(234, 88, 12, ${0.85 * glowPulse})`);
@@ -1055,7 +1133,13 @@ function drawGrillStation3(
   ctx.font = `700 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('BẾP THAN 3 VỈ', sx + sw / 2, sy + sh - tile * 0.15);
+  ctx.fillText(
+    stationSlots.length > 3
+      ? `ĐẠI BẾP ${stationSlots.length} VỈ`
+      : 'BẾP THAN 3 VỈ',
+    sx + sw / 2,
+    sy + sh - tile * 0.13,
+  );
 }
 
 function drawGrillStation1(
@@ -1461,6 +1545,7 @@ function drawStandingFan(
   tile: number,
   rotation: FurnitureRotation,
   ambientTime: number,
+  isPowerOutage = false,
 ) {
   const cx = x + tile * 0.5;
   const cy = y + tile * 0.52;
@@ -1484,18 +1569,18 @@ function drawStandingFan(
   ctx.translate(cx, cy - tile * 0.05);
   ctx.rotate((rotation * Math.PI) / 180);
 
-  ctx.fillStyle = '#ECFEFF';
+  ctx.fillStyle = isPowerOutage ? '#E2E8F0' : '#ECFEFF';
   ctx.beginPath();
   ctx.arc(0, 0, tile * 0.28, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#0D9488';
+  ctx.strokeStyle = isPowerOutage ? '#DC2626' : '#0D9488';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Spinning blades
+  // Spinning blades (stopped during power outage)
   ctx.save();
-  ctx.rotate(ambientTime * 14);
-  ctx.fillStyle = '#14B8A6';
+  ctx.rotate(isPowerOutage ? 0 : ambientTime * 14);
+  ctx.fillStyle = isPowerOutage ? '#94A3B8' : '#14B8A6';
   for (let i = 0; i < 3; i++) {
     ctx.rotate((Math.PI * 2) / 3);
     ctx.beginPath();
@@ -1504,18 +1589,19 @@ function drawStandingFan(
   }
   ctx.restore();
 
-  ctx.fillStyle = '#0F766E';
+  ctx.fillStyle = isPowerOutage ? '#DC2626' : '#0F766E';
   ctx.beginPath();
   ctx.arc(0, 0, tile * 0.06, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle wind wisps downward in local space
-  const windOffset = (ambientTime * 1.4) % 1;
-  ctx.strokeStyle = `rgba(45, 212, 191, ${0.5 * (1 - windOffset)})`;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(0, tile * (0.28 + windOffset * 0.18), tile * 0.18, 0.3, Math.PI - 0.3);
-  ctx.stroke();
+  if (!isPowerOutage) {
+    const windOffset = (ambientTime * 1.4) % 1;
+    ctx.strokeStyle = `rgba(45, 212, 191, ${0.5 * (1 - windOffset)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, tile * (0.28 + windOffset * 0.18), tile * 0.18, 0.3, Math.PI - 0.3);
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
@@ -1529,6 +1615,7 @@ function drawAirConditioner(
   tile: number,
   onWall: boolean,
   ambientTime: number,
+  isPowerOutage = false,
 ) {
   const pad = tile * 0.1;
   const ax = x + pad;
@@ -1542,11 +1629,11 @@ function drawAirConditioner(
 
   drawRoundedRect(ctx, ax, ay, aw, ah, 7);
   const grad = ctx.createLinearGradient(ax, ay, ax, ay + ah);
-  grad.addColorStop(0, '#F8FAFC');
+  grad.addColorStop(0, isPowerOutage ? '#E2E8F0' : '#F8FAFC');
   grad.addColorStop(1, '#CBD5E1');
   ctx.fillStyle = grad;
   ctx.fill();
-  ctx.strokeStyle = '#64748B';
+  ctx.strokeStyle = isPowerOutage ? '#DC2626' : '#64748B';
   ctx.lineWidth = 2;
   ctx.stroke();
 
@@ -1555,29 +1642,30 @@ function drawAirConditioner(
   drawRoundedRect(ctx, ax + 8, ay + ah * 0.58, aw - 16, ah * 0.24, 3);
   ctx.fill();
 
-  // Green LED status dot & temperature readout
-  ctx.fillStyle = '#10B981';
+  // LED status dot & readout
+  ctx.fillStyle = isPowerOutage ? '#EF4444' : '#10B981';
   ctx.beginPath();
   ctx.arc(ax + aw - 12, ay + ah * 0.28, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#0284C7';
+  ctx.fillStyle = isPowerOutage ? '#DC2626' : '#0284C7';
   ctx.font = `700 ${Math.round(tile * 0.16)}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('24°C', ax + 10, ay + ah * 0.3);
+  ctx.fillText(isPowerOutage ? 'OFF' : '24°C', ax + 10, ay + ah * 0.3);
 
-  // Cool mist lines below AC
-  const drift = (ambientTime * 1.2) % 1;
-  ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 * (1 - drift)})`;
-  ctx.lineWidth = 1.6;
-  for (let i = 1; i <= 3; i++) {
-    const lx = ax + (aw / 4) * i;
-    const ly = ay + ah + 2 + drift * tile * 0.24;
-    ctx.beginPath();
-    ctx.moveTo(lx, ly);
-    ctx.lineTo(lx, ly + tile * 0.14);
-    ctx.stroke();
+  if (!isPowerOutage) {
+    const drift = (ambientTime * 1.2) % 1;
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 * (1 - drift)})`;
+    ctx.lineWidth = 1.6;
+    for (let i = 1; i <= 3; i++) {
+      const lx = ax + (aw / 4) * i;
+      const ly = ay + ah + 2 + drift * tile * 0.24;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx, ly + tile * 0.14);
+      ctx.stroke();
+    }
   }
 }
 
@@ -1890,6 +1978,80 @@ function drawServedPlateOnTable(
   }
 }
 
+function drawStaffMember(
+  ctx: CanvasRenderingContext2D,
+  s: StaffMemberEntity,
+  tile: number,
+  _state: GameStoreState,
+) {
+  const isWalking = s.pathIndex < s.path.length;
+  const bob = isWalking ? Math.sin(s.walkPhase) * 2.2 : 0;
+  const cx = s.x * tile;
+  const cy = s.y * tile + bob;
+  const r = tile * 0.27;
+  const def = STAFF_CATALOG[s.role];
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Apron/Uniform shoulders
+  ctx.fillStyle = def.shirtColor;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.2, r * 1.0, r * 0.68, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#231C16';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Head
+  ctx.fillStyle = '#F4CCA8';
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.26, r * 0.64, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#6B4E3B';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Role hat / toque
+  ctx.fillStyle = def.hatColor;
+  if (s.role === 'assistant_chef') {
+    drawRoundedRect(ctx, cx - r * 0.45, cy - r * 1.08, r * 0.9, r * 0.52, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.42, r * 0.62, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Carried Cơm Tấm plate when Waiter FSM === 'SERVE_ORDER'
+  if (s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' && s.carryingItems) {
+    drawServedPlateOnTable(
+      ctx,
+      cx + r * 0.85,
+      cy + r * 0.1,
+      r * 0.65,
+      s.carryingItems,
+    );
+  }
+
+  // Crisp role tag below
+  ctx.fillStyle = '#1C1815';
+  ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(
+    `${def.name} Lv${s.level}`,
+    cx,
+    cy + r * 0.95,
+  );
+}
+
 function drawCustomer(
   ctx: CanvasRenderingContext2D,
   c: CustomerEntity,
@@ -1923,6 +2085,16 @@ function drawCustomer(
   ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  // Thermal delivery bag for Shippers
+  if (c.group === 'shipper') {
+    drawRoundedRect(ctx, cx - r * 1.18, cy - r * 0.2, r * 0.6, r * 0.9, 4);
+    ctx.fillStyle = c.persona.shirtColor;
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
   ctx.fillStyle = c.persona.shirtColor;
   ctx.beginPath();
   ctx.ellipse(cx, cy + r * 0.22, r * 1.05, r * 0.72, 0, 0, Math.PI * 2);
@@ -1930,6 +2102,12 @@ function drawCustomer(
   ctx.strokeStyle = c.persona.accentColor;
   ctx.lineWidth = 2;
   ctx.stroke();
+
+  // Office lanyard / tie detail
+  if (c.group === 'office') {
+    ctx.fillStyle = '#FEF3C7';
+    ctx.fillRect(cx - r * 0.1, cy + r * 0.1, r * 0.2, r * 0.5);
+  }
 
   ctx.fillStyle = c.persona.skinColor;
   ctx.beginPath();
@@ -1939,12 +2117,23 @@ function drawCustomer(
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  ctx.fillStyle = c.persona.hairColor;
-  ctx.beginPath();
-  ctx.arc(cx, cy - r * 0.36, r * 0.68, Math.PI * 1.05, Math.PI * 1.95);
-  ctx.quadraticCurveTo(cx, cy - r * 0.52, cx - r * 0.65, cy - r * 0.36);
-  ctx.closePath();
-  ctx.fill();
+  if (c.group === 'shipper') {
+    // Delivery helmet
+    ctx.fillStyle = c.persona.shirtColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.38, r * 0.72, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = c.persona.hairColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.36, r * 0.68, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.quadraticCurveTo(cx, cy - r * 0.52, cx - r * 0.65, cy - r * 0.36);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   ctx.fillStyle = '#231C16';
   ctx.beginPath();
@@ -1962,6 +2151,17 @@ function drawCustomer(
   }
   ctx.stroke();
 
+  if (c.group === 'reviewer' && c.status !== 'leaving') {
+    ctx.fillStyle = '#DB2777';
+    drawRoundedRect(ctx, cx - tile * 0.48, cy - r * 2.05, tile * 0.96, tile * 0.28, 5);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${Math.round(Math.max(9, tile * 0.13))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('REVIEWER ★', cx, cy - r * 1.62);
+  }
+
   if (c.status === 'eating') {
     ctx.fillStyle = '#15803D';
     ctx.font = `700 ${Math.round(tile * 0.18)}px "Plus Jakarta Sans", sans-serif`;
@@ -1978,7 +2178,7 @@ function drawCustomerOrderBubble(
   isSelected: boolean,
 ) {
   const cx = c.x * tile;
-  const bubbleY = Math.max(tile * 0.72, (c.y - 2.38) * tile);
+  const bubbleY = Math.max(tile * 0.82, (c.y - 2.38) * tile);
 
   const displayItems = c.orderItems
     .filter((id) => id !== 'com')
@@ -1986,8 +2186,9 @@ function drawCustomerOrderBubble(
   const line1 = displayItems.slice(0, 3).join(' · ') || 'Cơm tấm';
   const line2 = displayItems.length > 3 ? displayItems.slice(3).join(' · ') : '';
 
-  const bw = tile * 2.35;
-  const bh = line2 ? tile * 0.82 : tile * 0.62;
+  const hasTopTag = c.isSpecialCombo || c.isTakeout || c.inDelivery;
+  const bw = tile * (c.isSpecialCombo ? 2.55 : 2.35);
+  const bh = (line2 ? tile * 0.82 : tile * 0.62) + (hasTopTag ? tile * 0.26 : 0);
   const bx = Math.max(4, cx - bw / 2);
   const by = bubbleY - bh / 2;
 
@@ -1996,17 +2197,47 @@ function drawCustomerOrderBubble(
   ctx.fill();
 
   drawRoundedRect(ctx, bx, by, bw, bh, 8);
-  ctx.fillStyle = isSelected ? '#FFFBEB' : '#FAF6EE';
+  ctx.fillStyle = c.isSpecialCombo
+    ? '#FFFBEB'
+    : isSelected
+      ? '#FFFBEB'
+      : '#FAF6EE';
   ctx.fill();
   ctx.strokeStyle = isSelected
     ? '#D4841A'
-    : c.patienceTier === 'red'
-      ? '#DC2626'
-      : '#8C7A65';
-  ctx.lineWidth = isSelected ? 2.6 : 1.8;
+    : c.isSpecialCombo
+      ? '#F59E0B'
+      : c.patienceTier === 'red'
+        ? '#DC2626'
+        : '#8C7A65';
+  ctx.lineWidth = isSelected || c.isSpecialCombo ? 2.5 : 1.8;
   ctx.stroke();
 
-  ctx.fillStyle = isSelected ? '#FFFBEB' : '#FAF6EE';
+  if (hasTopTag) {
+    const tagH = tile * 0.26;
+    drawRoundedRect(ctx, bx + 2, by + 2, bw - 4, tagH, 5);
+    ctx.fillStyle = c.inDelivery
+      ? '#1F5E55'
+      : c.isSpecialCombo
+        ? '#D97706'
+        : '#15803D';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      c.inDelivery
+        ? 'ĐANG BƯNG MÓN...'
+        : c.isSpecialCombo
+          ? 'Suất Đặc Biệt ★'
+          : 'SHIPPER · MANG ĐI',
+      bx + bw / 2,
+      by + 2 + tagH / 2,
+    );
+  }
+
+  ctx.fillStyle = isSelected || c.isSpecialCombo ? '#FFFBEB' : '#FAF6EE';
   ctx.beginPath();
   ctx.moveTo(cx - 6, by + bh);
   ctx.lineTo(cx + 6, by + bh);
@@ -2014,17 +2245,19 @@ function drawCustomerOrderBubble(
   ctx.closePath();
   ctx.fill();
 
+  const textOffset = hasTopTag ? tile * 0.24 : 0;
+  const contentH = bh - textOffset;
   ctx.fillStyle = '#231C16';
   ctx.font = `700 ${Math.round(tile * 0.175)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (line2) {
-    ctx.fillText(line1, bx + bw / 2, by + bh * 0.27);
+    ctx.fillText(line1, bx + bw / 2, by + textOffset + contentH * 0.27);
     ctx.fillStyle = '#574C40';
     ctx.font = `600 ${Math.round(tile * 0.155)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(line2, bx + bw / 2, by + bh * 0.56);
+    ctx.fillText(line2, bx + bw / 2, by + textOffset + contentH * 0.56);
   } else {
-    ctx.fillText(line1, bx + bw / 2, by + bh * 0.36);
+    ctx.fillText(line1, bx + bw / 2, by + textOffset + contentH * 0.36);
   }
 
   const ratio = Math.max(0, Math.min(1, c.patience / c.maxPatience));
@@ -2054,6 +2287,7 @@ function drawDaylightTint(
   h: number,
   gameMinutes: number,
   isMorningPrep: boolean,
+  isPowerOutage = false,
 ) {
   if (isMorningPrep) {
     ctx.fillStyle = 'rgba(255, 224, 178, 0.06)';
@@ -2068,6 +2302,11 @@ function drawDaylightTint(
   } else if (gameMinutes >= 17 * 60 + 30) {
     const t = Math.min(1, (gameMinutes - (17 * 60 + 30)) / 210);
     ctx.fillStyle = `rgba(38, 22, 12, ${t * 0.16})`;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  if (isPowerOutage) {
+    ctx.fillStyle = 'rgba(20, 16, 14, 0.14)';
     ctx.fillRect(0, 0, w, h);
   }
 }

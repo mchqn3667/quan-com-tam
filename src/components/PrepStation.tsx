@@ -1,4 +1,4 @@
-import { Check, RotateCcw, Send } from 'lucide-react';
+import { Check, RotateCcw, Send, Sparkles, Zap } from 'lucide-react';
 import {
   EXTRA_ITEM_IDS,
   MAIN_ITEM_IDS,
@@ -17,18 +17,34 @@ export function PrepStation() {
   const selectedCustomerId = useGameStore((s) => s.selectedCustomerId);
   const plateDraft = useGameStore((s) => s.plateDraft);
   const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
+  const inventory = useGameStore((s) => s.inventory);
+  const hasDoubleToppingCabinet = useGameStore((s) => s.hasDoubleToppingCabinet);
   const feedback = useGameStore((s) => s.feedback);
 
   const selectCustomer = useGameStore((s) => s.selectCustomer);
   const togglePlateItem = useGameStore((s) => s.togglePlateItem);
+  const quickAssembleSelectedOrder = useGameStore(
+    (s) => s.quickAssembleSelectedOrder,
+  );
   const resetPlateDraft = useGameStore((s) => s.resetPlateDraft);
   const serveSelectedCustomer = useGameStore((s) => s.serveSelectedCustomer);
 
-  const seatedCustomers = customers.filter((c) => c.status === 'seated');
+  const seatedCustomers = customers.filter(
+    (c) => c.status === 'seated' && !c.inDelivery,
+  );
   const selectedCustomer = seatedCustomers.find((c) => c.id === selectedCustomerId) ?? null;
 
-  const getTableLabel = (tableId: string) =>
-    tables.find((t) => t.id === tableId)?.label ?? 'Bàn';
+  const getCustomerLocationLabel = (tableId: string, isTakeout: boolean) =>
+    isTakeout ? 'Mang đi' : tables.find((t) => t.id === tableId)?.label ?? 'Bàn';
+
+  const getInventoryCount = (itemId: MenuItemId): number => {
+    if (itemId === 'suon') return warmingTrayCount;
+    if (itemId === 'com') return inventory.com;
+    if (itemId === 'bi') return inventory.bi;
+    if (itemId === 'cha') return inventory.cha;
+    if (itemId === 'opla') return inventory.opla;
+    return inventory.canh_rau;
+  };
 
   const orderPrice = selectedCustomer ? calculateOrderPrice(selectedCustomer.orderItems) : 0;
   const orderCost = selectedCustomer ? calculateTotalPlateCost(selectedCustomer.orderItems) : 0;
@@ -70,9 +86,7 @@ export function PrepStation() {
             ? isPorkOut
               ? 'Hết sườn'
               : `Khay: ${warmingTrayCount}`
-            : def.price > 0
-              ? `+${(def.price / 1000).toFixed(0)}k`
-              : 'Kèm'}
+            : `Kho:${getInventoryCount(itemId)}`}
         </span>
       </button>
     );
@@ -130,7 +144,12 @@ export function PrepStation() {
                       : 'border-[#D6CCB9] bg-white text-[#231C16] hover:bg-[#FAF7F2]'
                   }`}
                 >
-                  <span>{getTableLabel(c.tableId)}</span>
+                  <span>{getCustomerLocationLabel(c.tableId, c.isTakeout)}</span>
+                  {c.group === 'reviewer' && (
+                    <span className="rounded bg-[#DB2777] px-1 text-[9px] font-bold text-white">
+                      ★
+                    </span>
+                  )}
                   <span aria-hidden="true" className="opacity-45">
                     ·
                   </span>
@@ -150,11 +169,23 @@ export function PrepStation() {
           <div className="rounded-lg border border-[#D6CCB9] bg-white p-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-xs font-bold text-[#231C16]">
-                  {getTableLabel(selectedCustomer.tableId)} · {selectedCustomer.persona.name}{' '}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#231C16]">
+                  <span>
+                    {getCustomerLocationLabel(
+                      selectedCustomer.tableId,
+                      selectedCustomer.isTakeout,
+                    )}{' '}
+                    · {selectedCustomer.persona.name}
+                  </span>
                   <span className="font-normal text-[#65594C]">
                     ({selectedCustomer.persona.roleTag})
                   </span>
+                  {selectedCustomer.isSpecialCombo && (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-[#D97706] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      Suất Đặc Biệt ★
+                    </span>
+                  )}
                 </div>
                 <p className="mt-0.5 text-xs text-[#65594C]">
                   “{selectedCustomer.orderNote}”
@@ -231,15 +262,29 @@ export function PrepStation() {
               <span>Giao món (Enter)</span>
             </button>
 
-            <button
-              type="button"
-              onClick={resetPlateDraft}
-              disabled={!selectedCustomer}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#4A4036] transition-colors hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Làm lại dĩa</span>
-            </button>
+            <div className="flex gap-1.5">
+              {hasDoubleToppingCabinet && (
+                <button
+                  type="button"
+                  onClick={quickAssembleSelectedOrder}
+                  disabled={!selectedCustomer}
+                  className="flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border border-[#1F5E55] bg-[#ECFDF5] px-2 text-xs font-bold text-[#1F5E55] transition-colors hover:bg-[#D1FAE5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                  title="Tủ kính Topping Đôi (+30% tốc độ lắp dĩa)"
+                >
+                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Lắp nhanh</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={resetPlateDraft}
+                disabled={!selectedCustomer}
+                className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#4A4036] transition-colors hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Làm lại dĩa</span>
+              </button>
+            </div>
           </div>
         </div>
 

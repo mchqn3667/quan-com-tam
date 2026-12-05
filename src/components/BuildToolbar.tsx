@@ -1,35 +1,48 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
+  Building2,
   CheckCircle2,
+  CloudRain,
   DoorOpen,
   Grid3X3,
+  Megaphone,
   Move,
   RotateCw,
+  ShoppingBasket,
   Sparkles,
+  Sun,
   Trash2,
+  Users,
   X,
+  ZapOff,
 } from 'lucide-react';
+import { SHOP_EXPANSION_TIERS, getExpansionTier } from '../data/expansions';
 import {
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
   FURNITURE_LIST,
   FurnitureCategory,
-  SHOP_SIZE_TIERS,
   getRefundAmount,
   getRotatedDimensions,
 } from '../data/furniture';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { ExpansionModal } from './ExpansionModal';
+import { MarketModal } from './MarketModal';
+import { MarketingModal } from './MarketingModal';
+import { StaffModal } from './StaffModal';
+
+type PrepModalKind = 'expansion' | 'marketing' | 'market' | 'staff' | null;
 
 export function BuildToolbar() {
   const [activeCategory, setActiveCategory] =
     useState<FurnitureCategory>('kitchen_seating');
+  const [activeModal, setActiveModal] = useState<PrepModalKind>(null);
 
   const day = useGameStore((s) => s.day);
   const cash = useGameStore((s) => s.cash);
-  const shopTier = useGameStore((s) => s.shopTier);
+  const expansionLevel = useGameStore((s) => s.expansionLevel);
   const gridWidth = useGameStore((s) => s.gridWidth);
   const gridHeight = useGameStore((s) => s.gridHeight);
   const buildMode = useGameStore((s) => s.buildMode);
@@ -40,6 +53,11 @@ export function BuildToolbar() {
   const furniture = useGameStore((s) => s.furniture);
   const tables = useGameStore((s) => s.tables);
   const grills = useGameStore((s) => s.grills);
+  const staff = useGameStore((s) => s.staff);
+  const inventory = useGameStore((s) => s.inventory);
+  const dailyEvent = useGameStore((s) => s.dailyEvent);
+  const hasGenerator = useGameStore((s) => s.hasGenerator);
+  const specialComboChance = useGameStore((s) => s.specialComboChance);
   const layoutValidation = useGameStore((s) => s.layoutValidation);
   const shopEffects = useGameStore((s) => s.shopEffects);
   const feedback = useGameStore((s) => s.feedback);
@@ -55,8 +73,10 @@ export function BuildToolbar() {
   const upgradeShopSize = useGameStore((s) => s.upgradeShopSize);
   const openShopForBusiness = useGameStore((s) => s.openShopForBusiness);
 
-  const nextTier = SHOP_SIZE_TIERS[shopTier + 1] ?? null;
-  const currentTierInfo = SHOP_SIZE_TIERS[shopTier];
+  const currentTierInfo = getExpansionTier(expansionLevel);
+  const nextTier =
+    SHOP_EXPANSION_TIERS.find((t) => t.level === expansionLevel + 1) ?? null;
+
   const selectedItem = selectedFurnitureId
     ? furniture.find((f) => f.id === selectedFurnitureId) ?? null
     : null;
@@ -73,8 +93,12 @@ export function BuildToolbar() {
 
   const selectedRefund = selectedItem ? getRefundAmount(selectedItem) : 0;
   const isSelectedSellable = Boolean(
-    selectedItem && !selectedItem.locked && selectedItem.type !== 'door',
+    selectedItem &&
+      !selectedItem.locked &&
+      selectedItem.type !== 'door' &&
+      selectedItem.type !== 'takeout_counter',
   );
+  const hasLowStock = Object.values(inventory).some((qty) => qty < 8);
 
   return (
     <section
@@ -89,7 +113,7 @@ export function BuildToolbar() {
               Chuẩn bị buổi sáng · 05:30 · Ngày {day}
             </p>
             <h2 className="font-display text-base font-bold text-[#231C16]">
-              Bố trí & Nâng cấp quán
+              Quản trị & Bố trí quán
             </h2>
           </div>
 
@@ -108,16 +132,82 @@ export function BuildToolbar() {
           </button>
         </div>
 
+        {/* 4 Phase-3 Management Hub Buttons */}
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveModal('expansion')}
+            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Building2 className="h-3.5 w-3.5 text-[#C84B24]" />
+              <span>Mở rộng Quán</span>
+            </span>
+            <span className="font-mono-num text-[11px] text-[#65594C]">
+              Cấp {expansionLevel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('marketing')}
+            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Megaphone className="h-3.5 w-3.5 text-[#D97706]" />
+              <span>Quảng cáo</span>
+            </span>
+            <span className="font-mono-num text-[11px] text-[#B45309]">
+              ★ {Math.round(specialComboChance * 100)}%
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('market')}
+            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ShoppingBasket className="h-3.5 w-3.5 text-[#1F5E55]" />
+              <span>Đi chợ sáng</span>
+            </span>
+            <span
+              className={`font-mono-num text-[11px] ${
+                hasLowStock ? 'font-extrabold text-[#DC2626]' : 'text-[#1F7A5A]'
+              }`}
+            >
+              {hasLowStock ? 'Sắp hết!' : 'Đủ kho'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('staff')}
+            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-[#7C3AED]" />
+              <span>Nhân sự AI</span>
+            </span>
+            <span className="font-mono-num text-[11px] text-[#65594C]">
+              {staff.length}/{currentTierInfo.maxStaff}
+            </span>
+          </button>
+        </div>
+
         {/* Shop Capacity & Ambiance Buff Summary */}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#574C40]">
           <span>
-            Bàn: <strong className="font-mono-num text-[#231C16]">{tables.length}</strong>
+            Bàn:{' '}
+            <strong className="font-mono-num text-[#231C16]">
+              {tables.length}/{currentTierInfo.maxTables}
+            </strong>
           </span>
           <span aria-hidden="true" className="opacity-40">
             ·
           </span>
           <span>
-            Vỉ nướng:{' '}
+            Vỉ:{' '}
             <strong className="font-mono-num text-[#231C16]">{grills.length}</strong>
           </span>
           <span aria-hidden="true" className="opacity-40">
@@ -133,56 +223,61 @@ export function BuildToolbar() {
             </span>
           </span>
         </div>
-
-        {(shopEffects.totalPatienceBonus > 0 ||
-          shopEffects.ambianceTipBonus > 0 ||
-          shopEffects.altarTipRateBonus > 0 ||
-          shopEffects.ambianceFullToppingBonus > 0) && (
-          <p className="mt-1 text-[11px] font-medium text-[#1F5E55]">
-            Hiệu ứng hiện tại: +{Math.round(shopEffects.totalPatienceBonus * 100)}% kiên nhẫn
-            {shopEffects.ambianceTipBonus > 0 &&
-              ` · +${Math.round(shopEffects.ambianceTipBonus * 100)}% tiền tip`}
-            {shopEffects.altarTipRateBonus > 0 &&
-              ` · +${Math.round(shopEffects.altarTipRateBonus * 100)}% tỉ lệ tip`}
-            {shopEffects.ambianceFullToppingBonus > 0 &&
-              ` · +${Math.round(shopEffects.ambianceFullToppingBonus * 100)}% Suất Đặc Biệt`}
-          </p>
-        )}
       </div>
 
-      {/* Scrollable Body: Shop Expansion + Selected Controls + Catalog */}
+      {/* Scrollable Body: Morning News + Selected Controls + Catalog */}
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
-        {/* Shop Area Expansion (12x9 -> 16x11 -> 20x13) */}
-        <div className="rounded-xl border border-[#D6CCB9] bg-white p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold text-[#231C16]">
-                {currentTierInfo.name}
+        {/* Daily Weather & Market News Banner (Day 2+) */}
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-xs ${
+            dailyEvent.tone === 'danger'
+              ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]'
+              : dailyEvent.tone === 'warning'
+                ? 'border-[#FCD34D] bg-[#FFFBEB] text-[#92400E]'
+                : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 font-bold">
+            {dailyEvent.id === 'heavy_rain' ? (
+              <CloudRain className="h-4 w-4 shrink-0" />
+            ) : dailyEvent.id === 'power_outage' ? (
+              <ZapOff className="h-4 w-4 shrink-0" />
+            ) : (
+              <Sun className="h-4 w-4 shrink-0" />
+            )}
+            <span>Bản tin sáng: {dailyEvent.title}</span>
+          </div>
+          <p className="mt-0.5 text-[11px] leading-snug opacity-90">
+            {dailyEvent.detail}
+            {dailyEvent.id === 'power_outage' && hasGenerator && (
+              <strong className="ml-1 text-[#15803D]">
+                (Đã có Máy phát điện bảo vệ!)
+              </strong>
+            )}
+          </p>
+        </div>
+
+        {/* Quick Next Tier Preview */}
+        {nextTier && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#D6CCB9] bg-white px-3 py-2.5">
+            <div className="min-w-0">
+              <div className="truncate text-xs font-bold text-[#231C16]">
+                {currentTierInfo.shortName}
               </div>
-              <p className="text-[11px] text-[#65594C]">
-                {nextTier
-                  ? `Mở rộng tiếp: ${nextTier.name}`
-                  : 'Đã đạt diện tích tối đa (20×13)'}
+              <p className="truncate text-[11px] text-[#65594C]">
+                Tiếp theo: {nextTier.shortName} ({nextTier.maxTables} bàn)
               </p>
             </div>
-
-            {nextTier ? (
-              <button
-                type="button"
-                onClick={upgradeShopSize}
-                disabled={cash < nextTier.cost}
-                className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#D4841A] px-3 font-mono-num text-xs font-bold text-white transition-colors hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#DDD4C4] disabled:text-[#65594C] whitespace-nowrap shrink-0"
-              >
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Mở rộng · {formatVND(nextTier.cost)}</span>
-              </button>
-            ) : (
-              <span className="rounded-md bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#1F7A5A] whitespace-nowrap">
-                Cấp tối đa
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={upgradeShopSize}
+              disabled={cash < nextTier.upgradeCost}
+              className="h-8 shrink-0 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-[11px] font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#DDD4C4] disabled:text-[#65594C] whitespace-nowrap"
+            >
+              Mở rộng · {formatVND(nextTier.upgradeCost)}
+            </button>
           </div>
-        </div>
+        )}
 
         {/* Active Placing / Moving / Selected Item Inspector */}
         {buildMode && (placingDef || movingItem || selectedItem) && (
@@ -304,7 +399,7 @@ export function BuildToolbar() {
                         type="button"
                         disabled={!isSelectedSellable}
                         onClick={() => sellPlacedFurniture(selectedItem.id)}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2] disabled:cursor-not-allowed disabled:opacity-45"
                         title={`Bán lại hoàn 70% (${formatVND(selectedRefund)})`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -421,7 +516,9 @@ export function BuildToolbar() {
         ) : (
           <div className="flex items-center gap-2 text-xs font-semibold text-[#1F7A5A]">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Lối đi thông thoáng tới tất cả bàn ăn & khu bếp ({gridWidth}×{gridHeight}).</span>
+            <span>
+              Lối đi thông thoáng tới tất cả bàn ăn & khu bếp ({gridWidth}×{gridHeight}).
+            </span>
           </div>
         )}
 
@@ -456,6 +553,19 @@ export function BuildToolbar() {
           <span>Mở Cửa Đón Khách (06:30)</span>
         </button>
       </div>
+
+      {activeModal === 'expansion' && (
+        <ExpansionModal onClose={() => setActiveModal(null)} />
+      )}
+      {activeModal === 'marketing' && (
+        <MarketingModal onClose={() => setActiveModal(null)} />
+      )}
+      {activeModal === 'market' && (
+        <MarketModal onClose={() => setActiveModal(null)} />
+      )}
+      {activeModal === 'staff' && (
+        <StaffModal onClose={() => setActiveModal(null)} />
+      )}
     </section>
   );
 }

@@ -12,7 +12,11 @@ export function DaySummaryModal() {
   const startNextDay = useGameStore((s) => s.startNextDay);
 
   const netProfit =
-    dayStats.revenue + dayStats.tips - dayStats.ingredientCost - dayStats.rentCost;
+    dayStats.revenue +
+    dayStats.tips -
+    dayStats.ingredientCost -
+    dayStats.rentCost -
+    dayStats.staffSalaryCost;
   const repDelta = Number((reputation - dayStats.startReputation).toFixed(2));
   const isBankrupt = cash < 0;
 
@@ -100,6 +104,20 @@ export function DaySummaryModal() {
                   -{formatVND(dayStats.rentCost)}
                 </dd>
               </div>
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-[#65594C]">Lương nhân sự AI</dt>
+                <dd className="font-mono-num font-semibold text-[#C84B24]">
+                  -{formatVND(dayStats.staffSalaryCost)}
+                </dd>
+              </div>
+              {dayStats.spoiledUnits > 0 && (
+                <div className="flex items-center justify-between py-2.5">
+                  <dt className="text-[#92400E]">Hao hụt nguyên liệu tươi (50%)</dt>
+                  <dd className="font-mono-num text-xs font-bold text-[#B45309]">
+                    -{dayStats.spoiledUnits} phần
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between py-3">
                 <dt className="font-bold text-[#231C16]">Lợi nhuận ròng ngày {day}</dt>
                 <dd

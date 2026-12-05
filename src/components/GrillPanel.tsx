@@ -13,12 +13,14 @@ export function GrillPanel() {
   const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
   const upgrades = useGameStore((s) => s.upgrades);
   const furniture = useGameStore((s) => s.furniture);
+  const warmingTrayLevel = useGameStore((s) => s.warmingTrayLevel);
+  const inventory = useGameStore((s) => s.inventory);
   const interactGrill = useGameStore((s) => s.interactGrill);
 
   const barRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pctRefs = useRef<Record<string, HTMLSpanElement | null>>({});
 
-  const trayCapacity = getWarmingTrayCapacity(upgrades, furniture);
+  const trayCapacity = getWarmingTrayCapacity(upgrades, furniture, warmingTrayLevel);
   const hasHoney = upgrades.includes('honey_marinade');
   const goldenStart = hasHoney
     ? ECONOMY_CONFIG.grillZones.honeyGoldenStart
@@ -60,18 +62,30 @@ export function GrillPanel() {
           <h2 className="text-sm font-bold text-[#231C16]">Bếp than nướng sườn</h2>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs text-[#65594C] whitespace-nowrap">
-          <span>Khay giữ nóng</span>
-          <span
-            className={`font-mono-num text-sm font-bold ${
-              warmingTrayCount === 0
-                ? 'text-[#C84B24]'
-                : warmingTrayCount >= trayCapacity
-                  ? 'text-[#D4841A]'
-                  : 'text-[#1F5E55]'
-            }`}
-          >
-            {warmingTrayCount}/{trayCapacity}
+        <div className="flex items-center gap-3 text-xs text-[#65594C] whitespace-nowrap">
+          <span>
+            Kho sườn:{' '}
+            <strong
+              className={`font-mono-num font-bold ${
+                inventory.suon <= 3 ? 'text-[#DC2626]' : 'text-[#231C16]'
+              }`}
+            >
+              {inventory.suon}
+            </strong>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span>Khay giữ nóng</span>
+            <span
+              className={`font-mono-num text-sm font-bold ${
+                warmingTrayCount === 0
+                  ? 'text-[#C84B24]'
+                  : warmingTrayCount >= trayCapacity
+                    ? 'text-[#D4841A]'
+                    : 'text-[#1F5E55]'
+              }`}
+            >
+              {warmingTrayCount}/{trayCapacity}
+            </span>
           </span>
         </div>
       </div>

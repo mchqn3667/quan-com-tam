@@ -1,0 +1,188 @@
+import { ArrowUpCircle, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { getExpansionTier } from '../data/expansions';
+import { formatVND } from '../data/menu';
+import {
+  STAFF_ROLES_LIST,
+  computeTotalDailyPayroll,
+  getStaffUpgradeCost,
+} from '../engine/staffAI';
+import { useGameStore } from '../store/useGameStore';
+
+interface StaffModalProps {
+  onClose: () => void;
+}
+
+export function StaffModal({ onClose }: StaffModalProps) {
+  const cash = useGameStore((s) => s.cash);
+  const staff = useGameStore((s) => s.staff);
+  const expansionLevel = useGameStore((s) => s.expansionLevel);
+
+  const hireStaff = useGameStore((s) => s.hireStaff);
+  const fireStaff = useGameStore((s) => s.fireStaff);
+  const upgradeStaff = useGameStore((s) => s.upgradeStaff);
+
+  const tierInfo = getExpansionTier(expansionLevel);
+  const payroll = computeTotalDailyPayroll(staff);
+  const atLimit = staff.length >= tierInfo.maxStaff;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#171310]/82 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="staff-modal-title"
+    >
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+        <div className="flex items-center justify-between gap-4 border-b border-[#D6CCB9] bg-[#231D18] px-6 py-4 text-[#F6F1E7]">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-5 w-5 text-[#FCD34D]" aria-hidden="true" />
+            <div>
+              <h2 id="staff-modal-title" className="font-display text-xl font-bold">
+                Quản lý Nhân sự AI ({staff.length}/{tierInfo.maxStaff})
+              </h2>
+              <p className="text-xs text-[#C7BAA5]">
+                Lương nhân viên được khấu trừ cuối ngày khi chốt sổ · Tổng lương:{' '}
+                <strong className="font-mono-num text-[#FCD34D]">
+                  {formatVND(payroll)}/ngày
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <span className="font-mono-num text-sm font-bold text-[#6EE7B7]">
+              {formatVND(cash)}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
+              aria-label="Đóng cửa sổ Nhân sự"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-12">
+          {/* Hire 3 Roles */}
+          <div className="space-y-3 md:col-span-6">
+            <h3 className="text-sm font-bold text-[#231C16]">
+              Tuyển dụng 3 vị trí chuyên môn
+            </h3>
+            {STAFF_ROLES_LIST.map((def) => (
+              <div
+                key={def.role}
+                className="rounded-xl border border-[#D6CCB9] bg-white p-3.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-3 w-3 rounded-full"
+                        style={{ backgroundColor: def.shirtColor }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-bold text-[#231C16]">
+                        {def.name}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-[#1F5E55]">
+                      {def.shortEffect}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => hireStaff(def.role)}
+                    disabled={atLimit}
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#1F5E55] px-3 text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Tuyển ({formatVND(def.dailySalary)}/ngày)</span>
+                  </button>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#65594C]">
+                  {def.description}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* Current Team List */}
+          <div className="space-y-3 md:col-span-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#231C16]">
+                Đội ngũ đang làm việc
+              </h3>
+              <span className="text-xs text-[#65594C]">
+                Giới hạn {tierInfo.shortName}: {staff.length}/{tierInfo.maxStaff}
+              </span>
+            </div>
+
+            {staff.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#C7BEB0] bg-[#EFE9DC]/60 px-4 py-8 text-center text-xs text-[#65594C]">
+                Chưa tuyển nhân viên nào. Bạn có thể tuyển Phụ bếp, Chạy bàn A* hoặc Thu ngân để tự động hóa quán khi đông khách!
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {staff.map((member) => {
+                  const upgradeCost = getStaffUpgradeCost(member);
+                  return (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#D6CCB9] bg-white p-3.5"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-[#231C16]">
+                            {member.name}
+                          </span>
+                          <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-[#92400E]">
+                            Cấp {member.level}/3
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-xs text-[#65594C]">
+                          Lương cuối ngày: {formatVND(member.dailySalary)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {upgradeCost !== null ? (
+                          <button
+                            type="button"
+                            onClick={() => upgradeStaff(member.id)}
+                            disabled={cash < upgradeCost}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
+                            title="Nâng cấp tốc độ làm việc"
+                          >
+                            <ArrowUpCircle className="h-3.5 w-3.5" />
+                            <span>Cấp {member.level + 1} · {formatVND(upgradeCost)}</span>
+                          </button>
+                        ) : (
+                          <span className="px-2 text-xs font-bold text-[#1F7A5A]">
+                            Tối đa
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => fireStaff(member.id)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2]"
+                          title={`Sa thải ${member.name}`}
+                          aria-label={`Sa thải ${member.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

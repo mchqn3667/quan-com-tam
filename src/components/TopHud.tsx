@@ -1,4 +1,4 @@
-import { Pause, Play, Sparkles, Star, Volume2, VolumeX } from 'lucide-react';
+import { Pause, Play, Sparkles, Star, Volume2, VolumeX, ZapOff } from 'lucide-react';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 
@@ -10,6 +10,8 @@ export function TopHud() {
   const reputation = useGameStore((s) => s.reputation);
   const ambiancePoints = useGameStore((s) => s.ambiancePoints);
   const shopEffects = useGameStore((s) => s.shopEffects);
+  const isPowerOutageActive = useGameStore((s) => s.isPowerOutageActive);
+  const specialComboChance = useGameStore((s) => s.specialComboChance);
   const phase = useGameStore((s) => s.phase);
   const speed = useGameStore((s) => s.speed);
   const muted = useGameStore((s) => s.muted);
@@ -51,14 +53,22 @@ export function TopHud() {
               <span className="text-xs font-semibold text-[#FBBF24]">Chuẩn bị sáng</span>
             </>
           ) : (
-            peakLabel && (
-              <>
-                <span aria-hidden="true" className="text-[#786C5E]">
-                  ·
+            <>
+              {peakLabel && (
+                <>
+                  <span aria-hidden="true" className="text-[#786C5E]">
+                    ·
+                  </span>
+                  <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
+                </>
+              )}
+              {isPowerOutageActive && (
+                <span className="inline-flex items-center gap-1 rounded bg-[#7F1D1D] px-2 py-0.5 text-xs font-bold text-[#FECACA]">
+                  <ZapOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  Cúp điện
                 </span>
-                <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
-              </>
-            )
+              )}
+            </>
           )}
         </div>
       </div>
@@ -98,12 +108,9 @@ export function TopHud() {
             {ambiancePoints}
           </span>
           <span className="text-xs text-[#A89B8B]">đ</span>
-          {shopEffects.ambianceTiers > 0 && (
-            <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
-              +{Math.round(shopEffects.ambiancePatienceBonus * 100)}% KN · +
-              {Math.round(shopEffects.ambianceTipBonus * 100)}% Tip
-            </span>
-          )}
+          <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
+            Đặc biệt {Math.round(specialComboChance * 100)}%
+          </span>
         </div>
       </div>
 

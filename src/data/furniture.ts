@@ -15,7 +15,7 @@ export type FurnitureId =
   | 'altar_than_tai'
   | 'neon_sign';
 
-export type PlacedItemType = FurnitureId | 'door';
+export type PlacedItemType = FurnitureId | 'door' | 'takeout_counter';
 
 export type FurnitureRotation = 0 | 90 | 180 | 270;
 
@@ -39,41 +39,8 @@ export interface FurnitureDefinition {
   accentColor: string;
 }
 
-export interface ShopSizeTier {
-  level: 0 | 1 | 2;
-  name: string;
-  gridWidth: number;
-  gridHeight: number;
-  cost: number;
-  description: string;
-}
-
-export const SHOP_SIZE_TIERS: ShopSizeTier[] = [
-  {
-    level: 0,
-    name: 'Mặt bằng nhỏ (12×9)',
-    gridWidth: 12,
-    gridHeight: 9,
-    cost: 0,
-    description: 'Quán vỉa hè ấm cúng khởi nghiệp ban đầu.',
-  },
-  {
-    level: 1,
-    name: 'Mặt bằng vừa (16×11)',
-    gridWidth: 16,
-    gridHeight: 11,
-    cost: 2_500_000,
-    description: 'Mở rộng thêm chiều ngang & chiều sâu cho nhiều bàn ăn.',
-  },
-  {
-    level: 2,
-    name: 'Mặt bằng lớn (20×13)',
-    gridWidth: 20,
-    gridHeight: 13,
-    cost: 5_000_000,
-    description: 'Không gian đại quán Sài Gòn rộng rãi, phục vụ tấp nập.',
-  },
-];
+export type ShopSizeTier = import('./expansions').ShopExpansionTier;
+export { SHOP_EXPANSION_TIERS as SHOP_SIZE_TIERS } from './expansions';
 
 export const FURNITURE_CATEGORIES: {
   id: FurnitureCategory;
@@ -358,7 +325,7 @@ export interface ShopEffectsSummary {
 }
 
 export function getRefundAmount(item: PlacedFurnitureItem): number {
-  if (item.locked || item.type === 'door') return 0;
+  if (item.locked || item.type === 'door' || item.type === 'takeout_counter') return 0;
   return Math.round(item.purchaseCost * BUILD_REFUND_RATE);
 }
 
@@ -367,6 +334,7 @@ export function getItemBaseSize(
   isMainCounter?: boolean,
 ): { width: number; height: number } {
   if (type === 'door') return { width: 2, height: 1 };
+  if (type === 'takeout_counter') return { width: 2, height: 1 };
   if (type === 'rice_cabinet' && isMainCounter) return { width: 4, height: 2 };
   const def = FURNITURE_CATALOG[type];
   return { width: def.baseWidth, height: def.baseHeight };
@@ -451,44 +419,67 @@ export function getTableGeometry(
 
 /**
  * Computes individual 1x1 grill slot coordinates for a grill_1 or grill_3 item.
+ * Supports expanded main grill stations (3 -> 4 -> 6 slots) inside the 3x2 / 2x3 footprint.
  */
 export function getGrillSlotCoords(
   type: 'grill_1' | 'grill_3',
   x: number,
   y: number,
   rotation: FurnitureRotation,
+  slotCount?: number,
 ): { x: number; y: number }[] {
   if (type === 'grill_1') {
     return [{ x, y }];
   }
 
+  const count = Math.max(3, Math.min(6, slotCount ?? 3));
+
+  let ordered: { x: number; y: number }[];
   switch (rotation) {
     case 90:
-      return [
+      ordered = [
         { x, y },
         { x, y: y + 1 },
         { x, y: y + 2 },
-      ];
-    case 180:
-      return [
-        { x, y: y + 1 },
-        { x: x + 1, y: y + 1 },
-        { x: x + 2, y: y + 1 },
-      ];
-    case 270:
-      return [
         { x: x + 1, y },
         { x: x + 1, y: y + 1 },
         { x: x + 1, y: y + 2 },
       ];
-    case 0:
-    default:
-      return [
+      break;
+    case 180:
+      ordered = [
+        { x, y: y + 1 },
+        { x: x + 1, y: y + 1 },
+        { x: x + 2, y: y + 1 },
         { x, y },
         { x: x + 1, y },
         { x: x + 2, y },
       ];
+      break;
+    case 270:
+      ordered = [
+        { x: x + 1, y },
+        { x: x + 1, y: y + 1 },
+        { x: x + 1, y: y + 2 },
+        { x, y },
+        { x, y: y + 1 },
+        { x, y: y + 2 },
+      ];
+      break;
+    case 0:
+    default:
+      ordered = [
+        { x, y },
+        { x: x + 1, y },
+        { x: x + 2, y },
+        { x, y: y + 1 },
+        { x: x + 1, y: y + 1 },
+        { x: x + 2, y: y + 1 },
+      ];
+      break;
   }
+
+  return ordered.slice(0, count);
 }
 
 /**
@@ -515,7 +506,7 @@ export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSum
   let grillSlotCount = 0;
 
   for (const item of items) {
-    if (item.type === 'door') continue;
+    if (item.type === 'door' || item.type === 'takeout_counter') continue;
     const def = FURNITURE_CATALOG[item.type];
     ambiancePoints += def.ambiancePoints;
     amenityPatienceBonus += def.patienceBonus;
