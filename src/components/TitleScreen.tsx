@@ -1,13 +1,17 @@
 import { useState } from 'react';
-import { Flame, Play } from 'lucide-react';
+import { Flame, Play, RotateCcw } from 'lucide-react';
+import { BRANCHES } from '../data/branches';
 import { ECONOMY_CONFIG, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { loadGameFromStorage } from '../utils/saveSystem';
 
 const HERO_ART_SRC = '/src/assets/images/saigon_com_tam_hero_1796475070115.jpg';
 
 export function TitleScreen() {
   const startGame = useGameStore((s) => s.startGame);
+  const loadFromSave = useGameStore((s) => s.loadFromSave);
   const [imgFailed, setImgFailed] = useState(false);
+  const [savedGame] = useState(() => loadGameFromStorage());
 
   return (
     <main className="relative flex h-full w-full items-center overflow-hidden bg-[#1C1815] text-[#F6F1E7]">
@@ -139,21 +143,53 @@ export function TitleScreen() {
           </span>
         </div>
 
-        {/* Single Dominant Primary CTA */}
-        <div className="mt-8 flex items-center gap-4">
-          <button
-            type="button"
-            onClick={startGame}
-            className="inline-flex h-13 items-center justify-center gap-2.5 rounded-xl bg-[#C84B24] px-8 text-base font-bold text-white shadow-lg transition-transform duration-150 hover:bg-[#D9572E] active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FCD34D]"
-          >
-            <Play className="h-5 w-5 fill-current" aria-hidden="true" />
-            <span>Mở Quán Ngay</span>
-          </button>
+        {/* Primary CTAs: Continue saved chain OR start fresh */}
+        <div className="mt-7 flex flex-col gap-3 sm:mt-8">
+          {savedGame ? (
+            <div className="flex flex-wrap items-stretch gap-3">
+              <button
+                type="button"
+                onClick={() => loadFromSave(savedGame)}
+                className="inline-flex min-h-[52px] items-center justify-center gap-3 rounded-xl bg-[#C84B24] px-6 py-2.5 text-left text-white shadow-lg transition-transform duration-150 hover:bg-[#D9572E] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FCD34D]"
+              >
+                <Play className="h-5 w-5 shrink-0 fill-current" aria-hidden="true" />
+                <div className="flex flex-col">
+                  <span className="text-base font-bold leading-tight">
+                    Tiếp tục điều hành chuỗi
+                  </span>
+                  <span className="font-mono-num text-xs font-medium text-[#FEF3C7]">
+                    Ngày {savedGame.day} · {formatVND(savedGame.money)} ·{' '}
+                    {BRANCHES[savedGame.activeBranchId].name}
+                  </span>
+                </div>
+              </button>
 
-          <span className="inline-flex items-center gap-1.5 text-xs text-[#C7BAA5]">
-            <Flame className="h-4 w-4 text-[#FB923C]" aria-hidden="true" />
-            <span>Nhấn Enter hoặc Space để bắt đầu</span>
-          </span>
+              <button
+                type="button"
+                onClick={startGame}
+                className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#786C5E] bg-[#27211D]/90 px-5 py-2.5 text-sm font-bold text-[#F6F1E7] shadow transition-colors hover:border-[#E5B45B] hover:bg-[#352E28] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FCD34D]"
+              >
+                <RotateCcw className="h-4 w-4 shrink-0 text-[#FCD34D]" aria-hidden="true" />
+                <span>Khởi nghiệp quán mới</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={startGame}
+                className="inline-flex min-h-[52px] items-center justify-center gap-2.5 rounded-xl bg-[#C84B24] px-8 text-base font-bold text-white shadow-lg transition-transform duration-150 hover:bg-[#D9572E] active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FCD34D]"
+              >
+                <Play className="h-5 w-5 fill-current" aria-hidden="true" />
+                <span>Khởi nghiệp quán mới</span>
+              </button>
+
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#C7BAA5]">
+                <Flame className="h-4 w-4 text-[#FB923C]" aria-hidden="true" />
+                <span>Nhấn Enter hoặc Space để bắt đầu</span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Single flat control-hint line */}

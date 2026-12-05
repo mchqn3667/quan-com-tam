@@ -1,0 +1,347 @@
+import {
+  BRANCH_LIST,
+  BranchId,
+  BranchRuntimeData,
+  createInitialBranchData,
+} from '../data/branches';
+import { DAILY_EVENTS_CATALOG, DailyEventId } from '../data/events';
+import { ActiveCampaignState, BrandUpgradeId } from '../data/marketing';
+import {
+  ECONOMY_CONFIG,
+  IngredientId,
+  InventoryMap,
+  MARKET_INGREDIENTS,
+  MarketPriceMap,
+  UpgradeId,
+  generateMorningMarketPrices,
+  getStarterInventory,
+} from '../data/menu';
+import type { DayStats, GameStoreState } from '../store/useGameStore';
+
+export const SAVE_STORAGE_KEY = 'quan_com_tam_save_v1';
+export const SAVE_VERSION = 1;
+
+export interface SavePayloadV1 {
+  saveVersion: 1;
+  savedAt: string;
+  savedPhase: 'MORNING_PREP' | 'DAY_SUMMARY';
+  day: number;
+  money: number;
+  stars: number;
+  activeBranchId: BranchId;
+  branches: Record<BranchId, BranchRuntimeData>;
+  upgrades: UpgradeId[];
+  activeCampaigns: ActiveCampaignState[];
+  brandUpgrades: BrandUpgradeId[];
+  inventory: InventoryMap;
+  marketPrices: MarketPriceMap;
+  dailyEventId: DailyEventId;
+  nextDayReviewerBoost: number;
+  reviewersSpawnedInCycle: number;
+  lastDayStats?: DayStats;
+}
+
+const VALID_BRANCH_IDS = new Set<BranchId>(BRANCH_LIST.map((b) => b.id));
+const VALID_INGREDIENTS: IngredientId[] = MARKET_INGREDIENTS.map((i) => i.id);
+
+export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
+  const currentBranchSnap: BranchRuntimeData = {
+    ...state.branches[state.activeBranchId],
+    branchId: state.activeBranchId,
+    unlocked: true,
+    expansionLevel: state.expansionLevel,
+    gridWidth: state.gridWidth,
+    gridHeight: state.gridHeight,
+    grillLevel: state.grillLevel,
+    warmingTrayLevel: state.warmingTrayLevel,
+    hasDoubleToppingCabinet: state.hasDoubleToppingCabinet,
+    hasGenerator: state.hasGenerator,
+    furniture: state.furniture.map((f) => ({ ...f })),
+    staff: state.staff.map((s) => ({
+      ...s,
+      fsmState: 'IDLE',
+      cleaningTableId: null,
+      carryingOrderId: null,
+      carryingItems: null,
+      path: [],
+      pathIndex: 0,
+    })),
+    ambiancePoints: state.ambiancePoints,
+  };
+
+  const branches = {
+    ...state.branches,
+    [state.activeBranchId]: currentBranchSnap,
+  };
+
+  return {
+    saveVersion: SAVE_VERSION,
+    savedAt: new Date().toISOString(),
+    savedPhase: state.phase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP',
+    day: state.day,
+    money: state.cash,
+    stars: state.reputation,
+    activeBranchId: state.activeBranchId,
+    branches,
+    upgrades: [...state.upgrades],
+    activeCampaigns: state.activeCampaigns.map((c) => ({ ...c })),
+    brandUpgrades: [...state.brandUpgrades],
+    inventory: { ...state.inventory },
+    marketPrices: { ...state.marketPrices },
+    dailyEventId: state.dailyEvent.id,
+    nextDayReviewerBoost: state.nextDayReviewerBoost,
+    reviewersSpawnedInCycle: state.reviewersSpawnedInCycle,
+    lastDayStats: state.phase === 'DAY_SUMMARY' ? { ...state.dayStats } : undefined,
+  };
+}
+
+export function exportSaveToJsonString(state: GameStoreState): string {
+  return JSON.stringify(buildSavePayload(state), null, 2);
+}
+
+export function parseAndValidateSave(
+  rawText: string,
+): { ok: true; data: SavePayloadV1 } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'File JSON không hợp lệ hoặc bị lỗi cú pháp.' };
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: 'Cấu trúc file lưu không phải đối tượng JSON hợp lệ.' };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (obj.saveVersion !== SAVE_VERSION) {
+    return {
+      ok: false,
+      error: `Phiên bản file lưu không tương thích (cần saveVersion: ${SAVE_VERSION}).`,
+    };
+  }
+
+  if (typeof obj.day !== 'number' || !Number.isInteger(obj.day) || obj.day < 1) {
+    return { ok: false, error: 'Dữ liệu ngày (day) không hợp lệ.' };
+  }
+
+  if (typeof obj.money !== 'number' || !Number.isFinite(obj.money)) {
+    return { ok: false, error: 'Dữ liệu ngân quỹ (money) không hợp lệ.' };
+  }
+
+  if (
+    typeof obj.stars !== 'number' ||
+    !Number.isFinite(obj.stars) ||
+    obj.stars < ECONOMY_CONFIG.minReputation ||
+    obj.stars > ECONOMY_CONFIG.maxReputation
+  ) {
+    return { ok: false, error: 'Dữ liệu danh tiếng sao (stars) không hợp lệ.' };
+  }
+
+  if (
+    typeof obj.activeBranchId !== 'string' ||
+    !VALID_BRANCH_IDS.has(obj.activeBranchId as BranchId)
+  ) {
+    return { ok: false, error: 'Mã chi nhánh đang hoạt động (activeBranchId) không hợp lệ.' };
+  }
+
+  if (typeof obj.branches !== 'object' || obj.branches === null) {
+    return { ok: false, error: 'Thiếu dữ liệu hệ thống chi nhánh (branches).' };
+  }
+
+  const rawBranches = obj.branches as Record<string, unknown>;
+  const sanitizedBranches = {} as Record<BranchId, BranchRuntimeData>;
+
+  for (const branchDef of BRANCH_LIST) {
+    const bRaw = rawBranches[branchDef.id];
+    if (bRaw === undefined) {
+      sanitizedBranches[branchDef.id] = createInitialBranchData(
+        branchDef.id,
+        branchDef.id === 'xom_chieu',
+      );
+      continue;
+    }
+
+    if (typeof bRaw !== 'object' || bRaw === null) {
+      return {
+        ok: false,
+        error: `Dữ liệu chi nhánh "${branchDef.name}" bị hỏng.`,
+      };
+    }
+
+    const bObj = bRaw as Record<string, unknown>;
+    if (
+      !Array.isArray(bObj.furniture) ||
+      !Array.isArray(bObj.staff) ||
+      typeof bObj.gridWidth !== 'number' ||
+      typeof bObj.gridHeight !== 'number' ||
+      typeof bObj.expansionLevel !== 'number'
+    ) {
+      return {
+        ok: false,
+        error: `Cấu trúc nội thất hoặc nhân sự của chi nhánh "${branchDef.name}" bị thiếu.`,
+      };
+    }
+
+    // Ensure essential furniture array entries look like valid items
+    const validFurniture = bObj.furniture.every(
+      (f) =>
+        typeof f === 'object' &&
+        f !== null &&
+        typeof (f as Record<string, unknown>).id === 'string' &&
+        typeof (f as Record<string, unknown>).type === 'string' &&
+        typeof (f as Record<string, unknown>).x === 'number' &&
+        typeof (f as Record<string, unknown>).y === 'number',
+    );
+    if (!validFurniture) {
+      return {
+        ok: false,
+        error: `Danh sách vật phẩm ở chi nhánh "${branchDef.name}" không hợp lệ.`,
+      };
+    }
+
+    sanitizedBranches[branchDef.id] = {
+      ...(bObj as unknown as BranchRuntimeData),
+      branchId: branchDef.id,
+      unlocked: Boolean(bObj.unlocked),
+      hasManager: Boolean(bObj.hasManager),
+      staff: (bObj.staff as Record<string, unknown>[]).map((s) => ({
+        ...(s as unknown as BranchRuntimeData['staff'][number]),
+        fsmState: 'IDLE',
+        cleaningTableId: null,
+        carryingOrderId: null,
+        carryingItems: null,
+        path: [],
+        pathIndex: 0,
+      })),
+    };
+  }
+
+  const activeBranchId = obj.activeBranchId as BranchId;
+  if (!sanitizedBranches[activeBranchId].unlocked) {
+    return {
+      ok: false,
+      error: 'Chi nhánh đang chọn chưa được mở khóa trong file lưu.',
+    };
+  }
+
+  // Validate inventory
+  const defaultInv = getStarterInventory();
+  const invObj =
+    typeof obj.inventory === 'object' && obj.inventory !== null
+      ? (obj.inventory as Record<string, unknown>)
+      : null;
+  if (!invObj) {
+    return { ok: false, error: 'Thiếu dữ liệu tồn kho nguyên liệu (inventory).' };
+  }
+  const sanitizedInv = { ...defaultInv };
+  for (const ingId of VALID_INGREDIENTS) {
+    const val = invObj[ingId];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+      return { ok: false, error: `Số lượng kho của "${ingId}" không hợp lệ.` };
+    }
+    sanitizedInv[ingId] = Math.floor(val);
+  }
+
+  const dailyEventId: DailyEventId =
+    typeof obj.dailyEventId === 'string' &&
+    obj.dailyEventId in DAILY_EVENTS_CATALOG
+      ? (obj.dailyEventId as DailyEventId)
+      : 'sunny';
+
+  const marketPrices =
+    typeof obj.marketPrices === 'object' && obj.marketPrices !== null
+      ? (obj.marketPrices as MarketPriceMap)
+      : generateMorningMarketPrices(
+          DAILY_EVENTS_CATALOG[dailyEventId].porkPriceMultiplier,
+        );
+
+  const savedPhase =
+    obj.savedPhase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP';
+
+  return {
+    ok: true,
+    data: {
+      saveVersion: SAVE_VERSION,
+      savedAt:
+        typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
+      savedPhase,
+      day: obj.day,
+      money: obj.money,
+      stars: obj.stars,
+      activeBranchId,
+      branches: sanitizedBranches,
+      upgrades: Array.isArray(obj.upgrades) ? (obj.upgrades as UpgradeId[]) : [],
+      activeCampaigns: Array.isArray(obj.activeCampaigns)
+        ? (obj.activeCampaigns as ActiveCampaignState[])
+        : [],
+      brandUpgrades: Array.isArray(obj.brandUpgrades)
+        ? (obj.brandUpgrades as BrandUpgradeId[])
+        : [],
+      inventory: sanitizedInv,
+      marketPrices,
+      dailyEventId,
+      nextDayReviewerBoost:
+        typeof obj.nextDayReviewerBoost === 'number'
+          ? obj.nextDayReviewerBoost
+          : 0,
+      reviewersSpawnedInCycle:
+        typeof obj.reviewersSpawnedInCycle === 'number'
+          ? obj.reviewersSpawnedInCycle
+          : 0,
+      lastDayStats:
+        typeof obj.lastDayStats === 'object' && obj.lastDayStats !== null
+          ? (obj.lastDayStats as DayStats)
+          : undefined,
+    },
+  };
+}
+
+function getSafeStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function saveGameToStorage(state: GameStoreState): boolean {
+  const storage = getSafeStorage();
+  if (!storage) return false;
+  try {
+    const json = exportSaveToJsonString(state);
+    storage.setItem(SAVE_STORAGE_KEY, json);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadGameFromStorage(): SavePayloadV1 | null {
+  const storage = getSafeStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    const res = parseAndValidateSave(raw);
+    return res.ok ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearGameStorage(): void {
+  const storage = getSafeStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(SAVE_STORAGE_KEY);
+  } catch {
+    // Ignore storage restriction
+  }
+}

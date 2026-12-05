@@ -14,7 +14,7 @@ import { STAFF_CATALOG, StaffMemberEntity } from './staffAI';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
 
 export interface HoverTarget {
-  kind: 'customer' | 'grill' | 'trash' | null;
+  kind: 'customer' | 'grill' | 'trash' | 'dirty_table' | null;
   id: string | null;
 }
 
@@ -235,6 +235,18 @@ export function hitTestShop(
     }
   }
 
+  for (const t of state.tables) {
+    if (!t.hasDirtyDishes) continue;
+    if (
+      gridX >= t.x - 0.12 &&
+      gridX <= t.x + t.width + 0.12 &&
+      gridY >= t.y - 0.25 &&
+      gridY <= t.y + t.height + 0.25
+    ) {
+      return { kind: 'dirty_table', id: t.id };
+    }
+  }
+
   for (const g of state.grills) {
     const hasSlotBelow = state.grills.some(
       (other) => other.id !== g.id && other.x === g.x && other.y === g.y + 1,
@@ -337,7 +349,8 @@ export function renderShopCanvas(
     );
     const isSelected = Boolean(seatedCust && seatedCust.id === state.selectedCustomerId);
     const isHovered = Boolean(
-      seatedCust && hover.kind === 'customer' && hover.id === seatedCust.id,
+      (seatedCust && hover.kind === 'customer' && hover.id === seatedCust.id) ||
+        (table.hasDirtyDishes && hover.kind === 'dirty_table' && hover.id === table.id),
     );
     drawTableItem(ctx, table, tile, state, seatedCust || null, isSelected, isHovered);
   }
@@ -1534,8 +1547,18 @@ function drawTableItem(
 
   if (isSelected || isHovered) {
     drawRoundedRect(ctx, tx - 5, ty - 5, tw + 10, th + 10, 11);
-    ctx.strokeStyle = isSelected ? '#D4841A' : 'rgba(31, 94, 85, 0.7)';
-    ctx.lineWidth = isSelected ? 3.5 : 2.2;
+    ctx.strokeStyle = isSelected
+      ? '#D4841A'
+      : table.hasDirtyDishes && !seatedCust
+        ? '#0EA5E9'
+        : 'rgba(31, 94, 85, 0.7)';
+    ctx.lineWidth = isSelected ? 3.5 : 2.6;
+    ctx.stroke();
+  } else if (table.hasDirtyDishes && !seatedCust) {
+    const pulseAlpha = 0.45 + 0.35 * Math.sin(state.ambientTime * 5);
+    drawRoundedRect(ctx, tx - 4, ty - 4, tw + 8, th + 8, 10);
+    ctx.strokeStyle = `rgba(14, 165, 233, ${pulseAlpha.toFixed(2)})`;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
   }
 
@@ -1614,6 +1637,67 @@ function drawTableItem(
       tile * 0.34,
       seatedCust.servedItems,
     );
+  } else if (table.hasDirtyDishes && !seatedCust) {
+    const px = table.plateX * tile;
+    const py = ty + th * 0.54;
+    const pr = tile * 0.25;
+
+    // Stacked dirty plates + smudges + leftover rice crumbs
+    ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+    ctx.beginPath();
+    ctx.arc(px + 1.5, py + 2, pr, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#E7E5E4';
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#A8A29E';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Sauce stain & crumbs
+    ctx.fillStyle = '#D97706';
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(px - pr * 0.22, py + pr * 0.12, pr * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#FAFAF9';
+    ctx.beginPath();
+    ctx.arc(px + pr * 0.25, py - pr * 0.15, pr * 0.11, 0, Math.PI * 2);
+    ctx.arc(px - pr * 0.05, py - pr * 0.25, pr * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crooked chopsticks across plate
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px - pr * 0.9, py - pr * 0.45);
+    ctx.lineTo(px + pr * 0.85, py + pr * 0.4);
+    ctx.moveTo(px - pr * 0.7, py + pr * 0.5);
+    ctx.lineTo(px + pr * 0.95, py - pr * 0.25);
+    ctx.stroke();
+
+    // Floating "DỌN BÀN!" badge above dirty table
+    const bobY = Math.sin(state.ambientTime * 5.2) * 2.5;
+    const badgeW = Math.max(tile * 1.15, 52);
+    const badgeH = Math.max(tile * 0.34, 17);
+    const bx = px - badgeW / 2;
+    const by = ty - badgeH * 0.42 + bobY;
+    drawRoundedRect(ctx, bx, by, badgeW, badgeH, 6);
+    ctx.fillStyle = isHovered ? '#0284C7' : '#0369A1';
+    ctx.fill();
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${Math.round(Math.max(9, tile * 0.16))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DỌN BÀN!', bx + badgeW / 2, by + badgeH / 2);
   }
 }
 
@@ -2108,7 +2192,7 @@ function drawStaffMember(
     ctx.fill();
   }
 
-  // Carried Cơm Tấm plate when Waiter FSM === 'SERVE_ORDER'
+  // Carried Cơm Tấm plate when Waiter FSM === 'SERVE_ORDER', or cleaning cloth when 'CLEAN_TABLE'
   if (s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' && s.carryingItems) {
     drawServedPlateOnTable(
       ctx,
@@ -2117,15 +2201,24 @@ function drawStaffMember(
       r * 0.65,
       s.carryingItems,
     );
+  } else if (s.role === 'waiter' && s.fsmState === 'CLEAN_TABLE') {
+    drawRoundedRect(ctx, cx + r * 0.6, cy - r * 0.1, r * 0.65, r * 0.45, 3);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fill();
+    ctx.strokeStyle = '#0284C7';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
   }
 
   // Crisp role tag below
-  ctx.fillStyle = '#1C1815';
+  ctx.fillStyle = s.fsmState === 'CLEAN_TABLE' ? '#0369A1' : '#1C1815';
   ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText(
-    `${def.name} Lv${s.level}`,
+    s.fsmState === 'CLEAN_TABLE'
+      ? `${def.name} · Dọn bàn`
+      : `${def.name} Lv${s.level}`,
     cx,
     cy + r * 0.95,
   );

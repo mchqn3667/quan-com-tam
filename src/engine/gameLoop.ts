@@ -202,6 +202,8 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
     if (hit.kind === 'customer' && hit.id) {
       state.selectCustomer(hit.id);
+    } else if (hit.kind === 'dirty_table' && hit.id) {
+      state.cleanTable(hit.id);
     } else if (hit.kind === 'grill' && hit.id) {
       state.interactGrill(hit.id);
     } else if (hit.kind === 'trash') {

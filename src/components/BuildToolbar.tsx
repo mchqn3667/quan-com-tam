@@ -120,7 +120,7 @@ export function BuildToolbar() {
           <button
             type="button"
             onClick={toggleBuildMode}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55] ${
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55] ${
               buildMode
                 ? 'border-[#1F5E55] bg-[#1F5E55] text-white'
                 : 'border-[#C7BEB0] bg-white text-[#4A4036] hover:bg-[#FAF7F2]'
@@ -137,7 +137,7 @@ export function BuildToolbar() {
           <button
             type="button"
             onClick={() => setActiveModal('expansion')}
-            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
+            className="flex min-h-[44px] items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
           >
             <span className="inline-flex items-center gap-1.5">
               <Building2 className="h-3.5 w-3.5 text-[#C84B24]" />
@@ -151,7 +151,7 @@ export function BuildToolbar() {
           <button
             type="button"
             onClick={() => setActiveModal('marketing')}
-            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
+            className="flex min-h-[44px] items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#D4841A] hover:bg-[#FFFBEB]"
           >
             <span className="inline-flex items-center gap-1.5">
               <Megaphone className="h-3.5 w-3.5 text-[#D97706]" />
@@ -165,7 +165,7 @@ export function BuildToolbar() {
           <button
             type="button"
             onClick={() => setActiveModal('market')}
-            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
+            className="flex min-h-[44px] items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
           >
             <span className="inline-flex items-center gap-1.5">
               <ShoppingBasket className="h-3.5 w-3.5 text-[#1F5E55]" />
@@ -183,7 +183,7 @@ export function BuildToolbar() {
           <button
             type="button"
             onClick={() => setActiveModal('staff')}
-            className="flex h-9 items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
+            className="flex min-h-[44px] items-center justify-between rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] transition-colors hover:border-[#1F5E55] hover:bg-[#ECFDF5]"
           >
             <span className="inline-flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-[#7C3AED]" />
@@ -226,7 +226,7 @@ export function BuildToolbar() {
       </div>
 
       {/* Scrollable Body: Morning News + Selected Controls + Catalog */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+      <div className="flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3.5 py-3 sm:px-4">
         {/* Daily Weather & Market News Banner (Day 2+) */}
         <div
           className={`rounded-xl border px-3 py-2.5 text-xs ${
@@ -307,7 +307,7 @@ export function BuildToolbar() {
                   <button
                     type="button"
                     onClick={rotateBuild}
-                    className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D4841A] bg-white px-2.5 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D4841A] bg-white px-2.5 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
                   >
                     <RotateCw className="h-3.5 w-3.5" />
                     <span>Xoay (Phím R)</span>
@@ -315,7 +315,7 @@ export function BuildToolbar() {
                   <button
                     type="button"
                     onClick={cancelBuildAction}
-                    className="inline-flex h-8 items-center justify-center rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#574C40] hover:bg-[#EAE3D5]"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#574C40] hover:bg-[#EAE3D5]"
                   >
                     Xong (Esc)
                   </button>
@@ -335,7 +335,7 @@ export function BuildToolbar() {
                   <button
                     type="button"
                     onClick={cancelBuildAction}
-                    className="rounded-md p-1 text-[#574C40] hover:bg-[#EAE3D5]"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md p-1 text-[#574C40] hover:bg-[#EAE3D5]"
                     title="Hủy di chuyển (Esc)"
                   >
                     <X className="h-4 w-4" />
@@ -344,7 +344,7 @@ export function BuildToolbar() {
                 <button
                   type="button"
                   onClick={rotateBuild}
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[#1F5E55] bg-white px-2.5 text-xs font-bold text-[#1F5E55] hover:bg-[#ECFDF5]"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#1F5E55] bg-white px-2.5 text-xs font-bold text-[#1F5E55] hover:bg-[#ECFDF5]"
                 >
                   <RotateCw className="h-3.5 w-3.5" />
                   <span>Xoay (Phím R)</span>
@@ -366,7 +366,7 @@ export function BuildToolbar() {
                     <button
                       type="button"
                       onClick={cancelBuildAction}
-                      className="rounded-md p-1 text-[#65594C] hover:bg-[#FDE68A]"
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md p-1 text-[#65594C] hover:bg-[#FDE68A]"
                       title="Bỏ chọn"
                     >
                       <X className="h-4 w-4" />
@@ -382,7 +382,7 @@ export function BuildToolbar() {
                       <button
                         type="button"
                         onClick={() => startMovingSelectedFurniture(selectedItem.id)}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#1F5E55] px-2 text-xs font-bold text-white hover:bg-[#164740]"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[#1F5E55] px-2 text-xs font-bold text-white hover:bg-[#164740]"
                       >
                         <Move className="h-3.5 w-3.5" />
                         <span>Dời</span>
@@ -390,7 +390,7 @@ export function BuildToolbar() {
                       <button
                         type="button"
                         onClick={rotateBuild}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2 text-xs font-bold text-[#231C16] hover:bg-[#FAF7F2]"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2 text-xs font-bold text-[#231C16] hover:bg-[#FAF7F2]"
                       >
                         <RotateCw className="h-3.5 w-3.5" />
                         <span>Xoay (R)</span>
@@ -399,7 +399,7 @@ export function BuildToolbar() {
                         type="button"
                         disabled={!isSelectedSellable}
                         onClick={() => sellPlacedFurniture(selectedItem.id)}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2] disabled:cursor-not-allowed disabled:opacity-45"
                         title={`Bán lại hoàn 70% (${formatVND(selectedRefund)})`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -429,7 +429,7 @@ export function BuildToolbar() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveCategory(cat.id)}
-                  className={`rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`min-h-[44px] rounded-lg px-2 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#27211D] text-[#F6F1E7] shadow-xs'
                       : 'text-[#574C40] hover:bg-white/60 hover:text-[#231C16]'

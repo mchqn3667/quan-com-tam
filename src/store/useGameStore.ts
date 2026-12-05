@@ -94,6 +94,11 @@ import {
   getStaffUpgradeCost,
 } from '../engine/staffAI';
 import { soundEngine } from '../engine/sound';
+import {
+  SavePayloadV1,
+  clearGameStorage,
+  saveGameToStorage,
+} from '../utils/saveSystem';
 
 export type GamePhase =
   | 'TITLE_MENU'
@@ -316,12 +321,17 @@ export interface GameStoreState {
   interactGrill: (grillId: string) => void;
   interactGrillByIndex: (index: number) => void;
   clearAllBurntGrills: () => void;
+  cleanTable: (tableId: string) => boolean;
   selectCustomer: (customerId: string | null) => void;
   selectNextWaitingCustomer: () => void;
   togglePlateItem: (itemId: MenuItemId) => void;
   quickAssembleSelectedOrder: () => void;
   resetPlateDraft: () => void;
   serveSelectedCustomer: () => void;
+
+  // Phase 5 Actions: Full Chain Save / Load / Reset
+  loadFromSave: (saveData: SavePayloadV1) => void;
+  resetAllSaveData: () => void;
 
   // End-of-day upgrades & progression
   buyUpgrade: (upgradeId: UpgradeId) => void;
@@ -412,6 +422,7 @@ function deriveShopLayout(
         seatTile: geom.seatTile,
         plateX: geom.plateX,
         plateY: geom.plateY,
+        hasDirtyDishes: false,
       });
     } else if (item.type === 'grill_1' || item.type === 'grill_3') {
       const slotCap =
@@ -865,6 +876,167 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     get().startGame();
   },
 
+  loadFromSave: (saveData) => {
+    const reconstructedBranches = createInitialBranchesMap();
+    for (const bId of BRANCH_LIST.map((b) => b.id)) {
+      const savedBranch = saveData.branches[bId];
+      if (!savedBranch) continue;
+      reconstructedBranches[bId] = {
+        ...savedBranch,
+        branchId: bId,
+        furniture: savedBranch.furniture.map((f) => ({ ...f })),
+        staff: savedBranch.staff.map((s) => ({
+          ...s,
+          fsmState: 'IDLE',
+          cleaningTableId: null,
+          carryingOrderId: null,
+          carryingItems: null,
+          path: [],
+          pathIndex: 0,
+        })),
+      };
+    }
+
+    const activeBranchId = saveData.activeBranchId;
+    const targetData = reconstructedBranches[activeBranchId];
+    const derived = deriveShopLayout(
+      targetData.gridWidth,
+      targetData.gridHeight,
+      targetData.furniture,
+      targetData.expansionLevel,
+      targetData.grillLevel,
+    );
+
+    const counter = derived.fixtures.find((f) => f.type === 'counter');
+    const firstGrill = derived.grills[0];
+    const positionedStaff = getStaffHomePositions({
+      staff: targetData.staff,
+      counterPos: counter ? { x: counter.x, y: counter.y } : { x: 1, y: 1 },
+      grillPos: firstGrill ? { x: firstGrill.x, y: firstGrill.y } : { x: 6, y: 1 },
+      pathGrid: derived.pathGrid,
+    });
+    reconstructedBranches[activeBranchId] = {
+      ...targetData,
+      staff: positionedStaff,
+      ambiancePoints: derived.ambiancePoints,
+    };
+
+    const marketing = computeMarketingEffects(
+      saveData.activeCampaigns,
+      saveData.brandUpgrades,
+    );
+    if (saveData.nextDayReviewerBoost > 0) {
+      marketing.customerBonus += saveData.nextDayReviewerBoost;
+    }
+
+    const nextSpecialCombo = recomputeSpecialCombo(
+      derived.shopEffects,
+      targetData.expansionLevel,
+      marketing,
+      saveData.stars,
+      activeBranchId,
+    );
+    const maxCap = getWarmingTrayCapacity(
+      saveData.upgrades,
+      targetData.furniture,
+      targetData.warmingTrayLevel,
+    );
+    const dailyEvent =
+      DAILY_EVENTS_CATALOG[saveData.dailyEventId] ?? DAILY_EVENTS_CATALOG.sunny;
+    const restoredPhase: GamePhase =
+      saveData.savedPhase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP';
+    const restoredDayStats: DayStats =
+      restoredPhase === 'DAY_SUMMARY' && saveData.lastDayStats
+        ? {
+            ...saveData.lastDayStats,
+            branchReports: [...(saveData.lastDayStats.branchReports ?? [])],
+          }
+        : createInitialDayStats(
+            saveData.money,
+            saveData.stars,
+            targetData.expansionLevel,
+            activeBranchId,
+          );
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      phase: restoredPhase,
+      speed: 1,
+      activeBranchId,
+      branches: reconstructedBranches,
+      expansionLevel: targetData.expansionLevel,
+      shopTier: (targetData.expansionLevel - 1) as 0 | 1 | 2 | 3,
+      gridWidth: targetData.gridWidth,
+      gridHeight: targetData.gridHeight,
+      grillLevel: targetData.grillLevel,
+      warmingTrayLevel: targetData.warmingTrayLevel,
+      hasDoubleToppingCabinet: targetData.hasDoubleToppingCabinet,
+      hasGenerator: targetData.hasGenerator,
+      buildMode: restoredPhase === 'MORNING_PREP',
+      buildRotation: 0,
+      placingFurnitureId: null,
+      selectedFurnitureId: null,
+      movingFurnitureId: null,
+      furniture: targetData.furniture.map((f) => ({ ...f })),
+      ...derived,
+      activeCampaigns: saveData.activeCampaigns.map((c) => ({ ...c })),
+      brandUpgrades: [...saveData.brandUpgrades],
+      marketingEffects: marketing,
+      specialComboChance: nextSpecialCombo,
+      inventory: { ...saveData.inventory },
+      marketPrices: { ...saveData.marketPrices },
+      staff: positionedStaff,
+      readyPlates: [],
+      dailyEvent,
+      isPowerOutageActive: false,
+      nextDayReviewerBoost: saveData.nextDayReviewerBoost,
+      reviewersSpawnedInCycle: saveData.reviewersSpawnedInCycle,
+      reviewerSpawnTimer: 24,
+      shipperSpawnTimer: 12,
+      day: saveData.day,
+      cash: saveData.money,
+      reputation: saveData.stars,
+      upgrades: [...saveData.upgrades],
+      dayStats: restoredDayStats,
+      gameMinutes:
+        restoredPhase === 'DAY_SUMMARY'
+          ? ECONOMY_CONFIG.dayEndMinute
+          : ECONOMY_CONFIG.prepStartMinute,
+      displayMinute:
+        restoredPhase === 'DAY_SUMMARY'
+          ? ECONOMY_CONFIG.dayEndMinute
+          : ECONOMY_CONFIG.prepStartMinute,
+      peakLabel: null,
+      warmingTrayCount: Math.min(maxCap, 1),
+      selectedCustomerId: null,
+      plateDraft: ['com'],
+      customers: [],
+      floatingTexts: [],
+      particles: [],
+      spawnTimer: 1.5,
+      cameraShake: 0,
+      hitstopTimer: 0,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nạp tiến độ Ngày ${saveData.day} (${BRANCHES[activeBranchId].name})!`,
+      },
+    });
+    saveGameToStorage(get());
+  },
+
+  resetAllSaveData: () => {
+    clearGameStorage();
+    get().startGame();
+    set({
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'info',
+        message: 'Đã xóa toàn bộ dữ liệu cũ và khởi nghiệp lại từ Ngày 1!',
+      },
+    });
+  },
+
   setPhase: (phase) => set({ phase }),
 
   togglePause: () => {
@@ -912,6 +1084,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId: null,
       selectedFurnitureId: nextBuild ? state.selectedFurnitureId : null,
     });
+    if (!nextBuild) {
+      saveGameToStorage(get());
+    }
   },
 
   setPlacingFurniture: (furnitureId) => {
@@ -1835,6 +2010,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       homeX: 2,
       homeY: 3,
       fsmState: 'IDLE',
+      cleaningTableId: null,
       carryingOrderId: null,
       carryingItems: null,
       path: [],
@@ -2117,6 +2293,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pathGrid: state.pathGrid,
     });
 
+    const cleanTables = state.tables.map((t) =>
+      t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
+    );
+
     soundEngine.playDoorBell();
     set({
       phase: 'PLAYING',
@@ -2125,6 +2305,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedFurnitureId: null,
       movingFurnitureId: null,
       layoutValidation: validation,
+      tables: cleanTables,
       staff: positionedStaff,
       readyPlates: [],
       gameMinutes: ECONOMY_CONFIG.dayStartMinute,
@@ -2139,6 +2320,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         message: `Mở cửa Ngày ${state.day} lúc 06:30! (${state.dailyEvent.title})`,
       },
     });
+    saveGameToStorage(get());
   },
 
   // --- Kitchen & Service Interactions ---
@@ -2319,6 +2501,53 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         message: `Đã vứt ${burntCount} miếng sườn cháy vào thùng rác.`,
       },
     });
+  },
+
+  cleanTable: (tableId) => {
+    const state = get();
+    if (state.phase !== 'PLAYING') return false;
+    const tableIdx = state.tables.findIndex((t) => t.id === tableId);
+    if (tableIdx === -1) return false;
+    const table = state.tables[tableIdx];
+    if (!table.hasDirtyDishes) return false;
+
+    const nextTables = state.tables.map((t, i) =>
+      i === tableIdx ? { ...t, hasDirtyDishes: false } : t,
+    );
+    const nextStaff = state.staff.map((member) =>
+      member.role === 'waiter' &&
+      member.fsmState === 'CLEAN_TABLE' &&
+      member.cleaningTableId === tableId
+        ? {
+            ...member,
+            fsmState: 'IDLE' as const,
+            cleaningTableId: null,
+            path: [],
+            pathIndex: 0,
+          }
+        : member,
+    );
+
+    soundEngine.playCleanTable();
+    spawnParticleBurst(state.particles, table.plateX, table.plateY, 'star', 8, '#38BDF8');
+    pushFloatingText(
+      state.floatingTexts,
+      'Dọn sạch sẽ!',
+      table.plateX,
+      table.plateY - 0.35,
+      '#38BDF8',
+    );
+
+    set({
+      tables: nextTables,
+      staff: nextStaff,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã dọn dĩa bẩn ở ${table.label}, sẵn sàng đón khách mới!`,
+      },
+    });
+    return true;
   },
 
   selectCustomer: (customerId) => {
@@ -2544,6 +2773,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           ? {
               ...s,
               fsmState: 'SERVE_ORDER' as const,
+              cleaningTableId: null,
               carryingOrderId: customer.id,
               carryingItems: [...draft],
               path: deliveryPath,
@@ -2576,6 +2806,51 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           id: nextFeedbackId++,
           tone: 'info',
           message: `${waiter.name} đang bưng dĩa tới cho ${customer.persona.name}!`,
+        },
+      });
+      return;
+    }
+
+    const cleaningWaiter = state.staff.find(
+      (s) => s.role === 'waiter' && s.fsmState === 'CLEAN_TABLE',
+    );
+    if (cleaningWaiter) {
+      const nextCustomers = state.customers.map((c, idx) =>
+        idx === custIndex ? { ...c, inDelivery: true } : c,
+      );
+      const nextWaiting = nextCustomers.find(
+        (c) => c.status === 'seated' && !c.inDelivery,
+      );
+      const nextReadyPlates: ReadyPlateOrder[] = [
+        ...state.readyPlates,
+        {
+          id: `plate-${nextEntityId++}`,
+          customerId: customer.id,
+          items: [...draft],
+          assignedWaiterId: null,
+        },
+      ];
+
+      soundEngine.playPop(580);
+      set({
+        cash: state.cash - emergencySpend,
+        inventory: nextInv,
+        warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
+        customers: nextCustomers,
+        readyPlates: nextReadyPlates,
+        selectedCustomerId: nextWaiting ? nextWaiting.id : null,
+        plateDraft: ['com'],
+        dayStats:
+          emergencySpend > 0
+            ? {
+                ...state.dayStats,
+                ingredientCost: state.dayStats.ingredientCost + emergencySpend,
+              }
+            : state.dayStats,
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: `${cleaningWaiter.name} đang dọn dĩa bẩn, xong sẽ bưng ngay cho ${customer.persona.name}!`,
         },
       });
       return;
@@ -2807,6 +3082,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId: null,
       day: nextDay,
       grills: resetGrills,
+      tables: state.tables.map((t) =>
+        t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
+      ),
       staff: resetStaff,
       readyPlates: [],
       warmingTrayCount: Math.min(maxCap, 1),
@@ -2883,6 +3161,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const dt = rawDt * state.speed;
     let needsReactSync = false;
+    let tablesMutated = false;
+    let readyPlatesMutated = false;
     let nextSelectedId = state.selectedCustomerId;
     let nextReputation = state.reputation;
     let dayStatsMutated = false;
@@ -3069,9 +3349,60 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       } else if (member.role === 'waiter') {
         const waiterSpeed = dt * (4.3 + (member.level - 1) * 0.85);
-        if (member.fsmState === 'SERVE_ORDER') {
+
+        const moveWaiterStep = (animRate: number): boolean => {
           const wp = member.path[member.pathIndex];
-          if (!wp) {
+          if (!wp) return true;
+          const dx = wp.x - member.x;
+          const dy = wp.y - member.y;
+          const dist = Math.hypot(dx, dy);
+          member.walkPhase += dt * animRate;
+          if (dist <= waiterSpeed) {
+            member.x = wp.x;
+            member.y = wp.y;
+            member.pathIndex += 1;
+          } else {
+            member.x += (dx / dist) * waiterSpeed;
+            member.y += (dy / dist) * waiterSpeed;
+          }
+          return false;
+        };
+
+        const assignQueuedPlateOrHome = () => {
+          const nextPlateIdx = state.readyPlates.findIndex((p) =>
+            state.customers.some((c) => c.id === p.customerId && c.status === 'seated'),
+          );
+          if (nextPlateIdx !== -1) {
+            const nextPlate = state.readyPlates[nextPlateIdx];
+            const nextCust = state.customers.find((c) => c.id === nextPlate.customerId)!;
+            state.readyPlates.splice(nextPlateIdx, 1);
+            readyPlatesMutated = true;
+            member.fsmState = 'SERVE_ORDER';
+            member.cleaningTableId = null;
+            member.carryingOrderId = nextPlate.customerId;
+            member.carryingItems = [...nextPlate.items];
+            member.path = buildStaffWaypoints(
+              state.pathGrid,
+              { x: member.x, y: member.y },
+              { x: nextCust.x, y: nextCust.y },
+            );
+            member.pathIndex = 0;
+            return;
+          }
+          member.fsmState = 'IDLE';
+          member.cleaningTableId = null;
+          member.carryingOrderId = null;
+          member.carryingItems = null;
+          member.path = buildStaffWaypoints(
+            state.pathGrid,
+            { x: member.x, y: member.y },
+            { x: member.homeX, y: member.homeY },
+          );
+          member.pathIndex = 0;
+        };
+
+        if (member.fsmState === 'SERVE_ORDER') {
+          if (moveWaiterStep(13)) {
             // Arrived at target customer! Complete order delivery
             const custIdx = state.customers.findIndex(
               (c) => c.id === member.carryingOrderId,
@@ -3166,48 +3497,74 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               dayStatsMutated = true;
             }
 
-            // Transition FSM back to IDLE and walk back to counter home
-            member.fsmState = 'IDLE';
+            // Pick next queued plate if any, else transition back to IDLE and walk home
+            assignQueuedPlateOrHome();
+            needsReactSync = true;
+          }
+        } else if (member.fsmState === 'CLEAN_TABLE') {
+          if (moveWaiterStep(12.5)) {
+            const targetTable = state.tables.find((t) => t.id === member.cleaningTableId);
+            if (targetTable && targetTable.hasDirtyDishes) {
+              targetTable.hasDirtyDishes = false;
+              tablesMutated = true;
+              soundEngine.playCleanTable();
+              spawnParticleBurst(
+                state.particles,
+                targetTable.plateX,
+                targetTable.plateY,
+                'star',
+                8,
+                '#38BDF8',
+              );
+              pushFloatingText(
+                state.floatingTexts,
+                'Dọn sạch sẽ!',
+                targetTable.plateX,
+                targetTable.plateY - 0.35,
+                '#38BDF8',
+              );
+            }
+            // Waiter FSM: CLEAN_TABLE -> SERVE_ORDER (if queued plate) else IDLE
+            assignQueuedPlateOrHome();
+            needsReactSync = true;
+          }
+        } else {
+          // IDLE: priority 1 = queued plates (SERVE_ORDER), priority 2 = dirty tables (CLEAN_TABLE), priority 3 = walk home
+          const nextPlateIdx = state.readyPlates.findIndex((p) =>
+            state.customers.some((c) => c.id === p.customerId && c.status === 'seated'),
+          );
+          if (nextPlateIdx !== -1) {
+            assignQueuedPlateOrHome();
+            needsReactSync = true;
+            continue;
+          }
+
+          const claimedTableIds = new Set(
+            state.staff
+              .filter(
+                (s) => s.role === 'waiter' && s.fsmState === 'CLEAN_TABLE' && s.cleaningTableId,
+              )
+              .map((s) => s.cleaningTableId as string),
+          );
+          const dirtyTable = state.tables.find(
+            (t) => t.hasDirtyDishes && !claimedTableIds.has(t.id),
+          );
+          if (dirtyTable) {
+            member.fsmState = 'CLEAN_TABLE';
+            member.cleaningTableId = dirtyTable.id;
             member.carryingOrderId = null;
             member.carryingItems = null;
             member.path = buildStaffWaypoints(
               state.pathGrid,
               { x: member.x, y: member.y },
-              { x: member.homeX, y: member.homeY },
+              { x: dirtyTable.seatX, y: dirtyTable.seatY },
             );
             member.pathIndex = 0;
             needsReactSync = true;
-          } else {
-            const dx = wp.x - member.x;
-            const dy = wp.y - member.y;
-            const dist = Math.hypot(dx, dy);
-            member.walkPhase += dt * 13;
-            if (dist <= waiterSpeed) {
-              member.x = wp.x;
-              member.y = wp.y;
-              member.pathIndex += 1;
-            } else {
-              member.x += (dx / dist) * waiterSpeed;
-              member.y += (dy / dist) * waiterSpeed;
-            }
+            continue;
           }
-        } else {
-          // IDLE: walk back home if away from counter
-          const wp = member.path[member.pathIndex];
-          if (wp) {
-            const dx = wp.x - member.x;
-            const dy = wp.y - member.y;
-            const dist = Math.hypot(dx, dy);
-            member.walkPhase += dt * 11;
-            if (dist <= waiterSpeed) {
-              member.x = wp.x;
-              member.y = wp.y;
-              member.pathIndex += 1;
-            } else {
-              member.x += (dx / dist) * waiterSpeed;
-              member.y += (dy / dist) * waiterSpeed;
-            }
-          }
+
+          moveWaiterStep(11);
         }
       }
     }
@@ -3251,7 +3608,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             .filter((c) => !c.isTakeout && c.status !== 'leaving')
             .map((c) => c.tableId),
         );
-        const freeTables = state.tables.filter((t) => !occupiedTableIds.has(t.id));
+        const freeTables = state.tables.filter(
+          (t) => !occupiedTableIds.has(t.id) && !t.hasDirtyDishes,
+        );
 
         const baseInterval =
           11.2 /
@@ -3403,7 +3762,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               .filter((c) => !c.isTakeout && c.status !== 'leaving')
               .map((c) => c.tableId),
           );
-          const freeTables = state.tables.filter((t) => !occupiedTableIds.has(t.id));
+          const freeTables = state.tables.filter(
+          (t) => !occupiedTableIds.has(t.id) && !t.hasDirtyDishes,
+        );
           const hasReviewerNow = state.customers.some(
             (c) => c.group === 'reviewer' && c.status !== 'leaving',
           );
@@ -3529,6 +3890,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
           nextDayStats.leftCount += 1;
           dayStatsMutated = true;
+          const stalePlateIdx = state.readyPlates.findIndex((p) => p.customerId === c.id);
+          if (stalePlateIdx !== -1) {
+            state.readyPlates.splice(stalePlateIdx, 1);
+            readyPlatesMutated = true;
+          }
           const repLoss = c.group === 'reviewer' ? 0.5 : 0.2;
           nextReputation = Math.max(
             ECONOMY_CONFIG.minReputation,
@@ -3566,6 +3932,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             { x: exitX, y: exitY },
           );
           c.pathIndex = 0;
+          if (!c.isTakeout) {
+            const finishedTable = state.tables.find((t) => t.id === c.tableId);
+            if (finishedTable) {
+              finishedTable.hasDirtyDishes = true;
+              tablesMutated = true;
+            }
+          }
           needsReactSync = true;
         }
       } else if (c.status === 'leaving') {
@@ -3639,15 +4012,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         peakLabel: null,
         isPowerOutageActive: false,
         selectedCustomerId: null,
+        tables: state.tables.map((t) =>
+          t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
+        ),
         customers: [],
         readyPlates: [],
         dayStats: nextDayStats,
         nextDayReviewerBoost: nextReviewerBoost,
       });
+      saveGameToStorage(get());
       return;
     }
 
-    if (needsReactSync || cashDelta !== 0 || inventoryMutated) {
+    if (needsReactSync || cashDelta !== 0 || inventoryMutated || tablesMutated || readyPlatesMutated) {
       set({
         cash: state.cash + cashDelta,
         displayMinute: state.displayMinute,
@@ -3659,8 +4036,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         selectedCustomerId: nextSelectedId,
         plateDraft: nextSelectedId !== state.selectedCustomerId ? ['com'] : state.plateDraft,
         grills: state.grills.map((g) => ({ ...g })),
+        tables: tablesMutated ? state.tables.map((t) => ({ ...t })) : state.tables,
         staff: state.staff.map((s) => ({ ...s })),
         customers: customerRemoved ? [...state.customers] : [...state.customers],
+        readyPlates: readyPlatesMutated ? [...state.readyPlates] : state.readyPlates,
         dayStats: dayStatsMutated ? nextDayStats : state.dayStats,
         nextDayReviewerBoost: nextReviewerBoost,
       });

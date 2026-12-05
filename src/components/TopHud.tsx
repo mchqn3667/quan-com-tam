@@ -3,6 +3,7 @@ import {
   MapPin,
   Pause,
   Play,
+  Settings,
   Sparkles,
   Star,
   Volume2,
@@ -13,9 +14,11 @@ import { BRANCHES } from '../data/branches';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 import { ChainModal } from './ChainModal';
+import { SettingsModal } from './SettingsModal';
 
 export function TopHud() {
   const [chainOpen, setChainOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const day = useGameStore((s) => s.day);
   const displayMinute = useGameStore((s) => s.displayMinute);
@@ -41,23 +44,23 @@ export function TopHud() {
 
   return (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2.5 text-[#F6F1E7] sm:px-6">
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[#3A3129] bg-[#1C1815] px-3 py-2 text-[#F6F1E7] sm:px-6 sm:py-2.5">
         {/* Left: Brand + Active Branch + Day & Clock */}
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+          <h1 className="hidden font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0 sm:block">
             Cơm Tấm Sài Gòn
           </h1>
 
           <button
             type="button"
             onClick={() => setChainOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[40px] sm:h-9 items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] whitespace-nowrap shrink-0"
             title="Mở Bản đồ Chuỗi 4 Chi nhánh Sài Gòn"
           >
             <MapPin className="h-3.5 w-3.5 text-[#FB923C]" aria-hidden="true" />
-            <span>{activeBranch.name}</span>
+            <span className="max-w-[115px] truncate sm:max-w-none">{activeBranch.name}</span>
             <span className="rounded bg-[#3A3129] px-1.5 py-0.5 font-mono-num text-[10px] text-[#F6F1E7]">
-              Bản đồ Chuỗi ({unlockedCount}/4)
+              ({unlockedCount}/4)
             </span>
           </button>
 
@@ -139,8 +142,8 @@ export function TopHud() {
           </div>
         </div>
 
-        {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute + Settings */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div
             className="flex items-center gap-1 rounded-lg border border-[#3A3129] bg-[#27211D] p-1"
             role="group"
@@ -150,7 +153,7 @@ export function TopHud() {
               type="button"
               disabled={isPrep}
               onClick={togglePause}
-              className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`flex min-h-[38px] sm:h-8 items-center gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
                 isPaused
                   ? 'bg-[#C84B24] text-white'
                   : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
@@ -160,12 +163,12 @@ export function TopHud() {
               {isPaused ? (
                 <>
                   <Play className="h-3.5 w-3.5" />
-                  <span>Tiếp tục</span>
+                  <span className="hidden xs:inline sm:inline">Tiếp tục</span>
                 </>
               ) : (
                 <>
                   <Pause className="h-3.5 w-3.5" />
-                  <span>Tạm dừng</span>
+                  <span className="hidden xs:inline sm:inline">Tạm dừng</span>
                 </>
               )}
             </button>
@@ -174,7 +177,7 @@ export function TopHud() {
               type="button"
               disabled={isPrep}
               onClick={() => setSpeed(1)}
-              className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`min-h-[38px] sm:h-8 min-w-[38px] rounded-md px-2.5 sm:px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
                 !isPaused && !isPrep && speed === 1
                   ? 'bg-[#1F5E55] text-white'
                   : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
@@ -187,7 +190,7 @@ export function TopHud() {
               type="button"
               disabled={isPrep}
               onClick={() => setSpeed(2)}
-              className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`min-h-[38px] sm:h-8 min-w-[38px] rounded-md px-2.5 sm:px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
                 !isPaused && !isPrep && speed === 2
                   ? 'bg-[#D4841A] text-[#1C1815]'
                   : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
@@ -202,7 +205,7 @@ export function TopHud() {
             onClick={toggleMute}
             aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
             title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
           >
             {muted ? (
               <VolumeX className="h-4 w-4 text-[#F87171]" />
@@ -210,10 +213,21 @@ export function TopHud() {
               <Volume2 className="h-4 w-4" />
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Cài đặt, Sao lưu & Hướng dẫn"
+            title="Cài đặt, Sao lưu .json & Hướng dẫn"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
         </div>
       </header>
 
       {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </>
   );
 }

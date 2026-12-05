@@ -2,7 +2,7 @@ import { MenuItemId } from '../data/menu';
 import { GridPoint, PathGrid, buildCustomerWaypoints } from './pathfinding';
 
 export type StaffRole = 'assistant_chef' | 'waiter' | 'cashier';
-export type WaiterFsmState = 'IDLE' | 'SERVE_ORDER';
+export type WaiterFsmState = 'IDLE' | 'CLEAN_TABLE' | 'SERVE_ORDER';
 
 export interface StaffRoleDefinition {
   role: StaffRole;
@@ -80,6 +80,7 @@ export interface StaffMemberEntity {
   homeX: number;
   homeY: number;
   fsmState: WaiterFsmState;
+  cleaningTableId: string | null;
   carryingOrderId: string | null;
   carryingItems: MenuItemId[] | null;
   path: GridPoint[];
@@ -166,6 +167,7 @@ export function getStaffHomePositions(params: {
       homeX: home.x,
       homeY: home.y,
       fsmState: 'IDLE',
+      cleaningTableId: null,
       carryingOrderId: null,
       carryingItems: null,
       path: [],

@@ -45,13 +45,13 @@ export function ChainModal({ onClose }: ChainModalProps) {
       aria-modal="true"
       aria-labelledby="chain-modal-title"
     >
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D6CCB9] bg-[#231D18] px-6 py-4 text-[#F6F1E7]">
-          <div className="flex items-center gap-2.5">
-            <MapPin className="h-5 w-5 text-[#FCD34D]" aria-hidden="true" />
-            <div>
-              <h2 id="chain-modal-title" className="font-display text-xl font-bold">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <MapPin className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 id="chain-modal-title" className="font-display text-lg font-bold sm:text-xl">
                 Bản Đồ Chuỗi Cơm Tấm Sài Gòn
               </h2>
               <p className="text-xs text-[#C7BAA5]">
@@ -60,7 +60,7 @@ export function ChainModal({ onClose }: ChainModalProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-3 sm:gap-5">
             <div className="text-right">
               <div className="text-[11px] text-[#A89B8B]">Ngân quỹ chung</div>
               <div className="font-mono-num text-sm font-bold text-[#6EE7B7]">
@@ -74,7 +74,7 @@ export function ChainModal({ onClose }: ChainModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
               aria-label="Đóng Bản đồ Chuỗi"
             >
               <X className="h-5 w-5" />
@@ -82,7 +82,7 @@ export function ChainModal({ onClose }: ChainModalProps) {
           </div>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">
+        <div className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           {!canManageBranches && (
             <div className="rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-2.5 text-xs font-semibold text-[#92400E]">
               Quán đang mở cửa phục vụ. Bạn chỉ có thể mở chi nhánh mới, chuyển quán đứng bếp hoặc thuê Quản lý ở pha Chuẩn bị sáng (05:30) hoặc Bảng Chốt Sổ (21:00).

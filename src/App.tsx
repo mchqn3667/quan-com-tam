@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Flame, Utensils } from 'lucide-react';
 import { BuildToolbar } from './components/BuildToolbar';
 import { DaySummaryModal } from './components/DaySummaryModal';
 import { GrillPanel } from './components/GrillPanel';
@@ -8,9 +9,21 @@ import { ShopCanvas } from './components/ShopCanvas';
 import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/useGameStore';
+import { loadGameFromStorage } from './utils/saveSystem';
 
 export default function App() {
   const phase = useGameStore((s) => s.phase);
+  const grills = useGameStore((s) => s.grills);
+  const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
+  const customers = useGameStore((s) => s.customers);
+  const [mobileTab, setMobileTab] = useState<'grill' | 'prep'>('grill');
+
+  const goldenCount = grills.filter((g) => g.status === 'golden').length;
+  const burntCount = grills.filter((g) => g.status === 'burnt').length;
+  const readyPorkBadge = goldenCount + warmingTrayCount;
+  const waitingOrdersBadge = customers.filter(
+    (c) => c.status === 'seated' && !c.inDelivery,
+  ).length;
 
   // Global keyboard shortcuts & automatic pause when switching browser tabs (`visibilitychange`)
   useEffect(() => {
@@ -36,7 +49,12 @@ export default function App() {
       if (state.phase === 'TITLE_MENU') {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          state.startGame();
+          const saved = loadGameFromStorage();
+          if (saved) {
+            state.loadFromSave(saved);
+          } else {
+            state.startGame();
+          }
         }
         return;
       }
@@ -104,19 +122,19 @@ export default function App() {
 
   if (phase === 'TITLE_MENU') {
     return (
-      <div className="h-screen w-screen overflow-hidden">
+      <div className="h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden">
         <TitleScreen />
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#1C1815]">
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh w-screen flex-col overflow-hidden bg-[#1C1815]">
       <TopHud />
 
-      {/* Main 2-Zone Split: Cozy Saigon Dynamic Canvas (left) + Build / Operations Panel (right) */}
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <main className="min-h-[340px] flex-1 lg:min-h-0">
+      {/* Main 2-Zone Split: Cozy Saigon Dynamic Canvas (top on <768px / left on >=768px) + Control Panel */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        <main className="min-h-[38%] flex-1 md:min-h-0">
           <ShopCanvas />
         </main>
 
@@ -126,14 +144,95 @@ export default function App() {
               ? 'Bảng chuẩn bị và nâng cấp mặt bằng'
               : 'Bảng điều khiển bếp và lắp ráp'
           }
-          className="flex max-h-[48vh] w-full flex-col border-t border-[#3A3129] bg-[#F6F2EA] lg:max-h-none lg:w-[410px] lg:shrink-0 lg:border-t-0 lg:border-l xl:w-[430px]"
+          className="flex h-[52%] min-h-0 w-full flex-col overflow-hidden border-t border-[#3A3129] bg-[#F6F2EA] md:h-auto md:w-[390px] md:shrink-0 md:border-t-0 md:border-l lg:w-[410px] xl:w-[430px]"
         >
           {phase === 'MORNING_PREP' ? (
             <BuildToolbar />
           ) : (
             <>
-              <GrillPanel />
-              <PrepStation />
+              {/* Mobile (< 768px) Quick-Switch Tabs with Count Badges */}
+              <div
+                className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-[#D6CCB9] bg-[#EFE9DC] p-1.5 md:hidden"
+                role="tablist"
+                aria-label="Chuyển nhanh Bếp than và Trạm lắp ráp"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileTab === 'grill'}
+                  onClick={() => setMobileTab('grill')}
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors ${
+                    mobileTab === 'grill'
+                      ? 'bg-[#27211D] text-white shadow-xs'
+                      : 'border border-[#D6CCB9] bg-white text-[#4A4036]'
+                  }`}
+                >
+                  <Flame
+                    className={`h-4 w-4 ${
+                      mobileTab === 'grill' ? 'text-[#FB923C]' : 'text-[#C84B24]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>Bếp than</span>
+                  <span
+                    className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold ${
+                      burntCount > 0
+                        ? 'bg-[#DC2626] text-white'
+                        : readyPorkBadge > 0
+                          ? 'bg-[#D97706] text-white'
+                          : mobileTab === 'grill'
+                            ? 'bg-[#3A3129] text-[#D6CBB8]'
+                            : 'bg-[#EFE9DC] text-[#574C40]'
+                    }`}
+                    title={`Sườn vàng trên vỉ: ${goldenCount}, Khay giữ nóng: ${warmingTrayCount}`}
+                  >
+                    {readyPorkBadge}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileTab === 'prep'}
+                  onClick={() => setMobileTab('prep')}
+                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors ${
+                    mobileTab === 'prep'
+                      ? 'bg-[#1F5E55] text-white shadow-xs'
+                      : 'border border-[#D6CCB9] bg-white text-[#4A4036]'
+                  }`}
+                >
+                  <Utensils className="h-4 w-4" aria-hidden="true" />
+                  <span>Trạm lắp ráp</span>
+                  <span
+                    className={`inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold ${
+                      waitingOrdersBadge > 0
+                        ? mobileTab === 'prep'
+                          ? 'bg-[#FCD34D] text-[#1C1815]'
+                          : 'bg-[#C84B24] text-white'
+                        : mobileTab === 'prep'
+                          ? 'bg-[#174A43] text-[#A7F3D0]'
+                          : 'bg-[#EFE9DC] text-[#574C40]'
+                    }`}
+                  >
+                    {waitingOrdersBadge}
+                  </span>
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:flex md:flex-col">
+                <div className={mobileTab === 'grill' ? 'block' : 'hidden md:block'}>
+                  <GrillPanel />
+                </div>
+                <div
+                  className={
+                    mobileTab === 'prep'
+                      ? 'flex min-h-full flex-col md:min-h-0 md:flex-1'
+                      : 'hidden md:flex md:min-h-0 md:flex-1 md:flex-col'
+                  }
+                >
+                  <PrepStation />
+                </div>
+              </div>
             </>
           )}
         </aside>

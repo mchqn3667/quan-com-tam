@@ -39,12 +39,12 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
       aria-modal="true"
       aria-labelledby="expansion-modal-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
-        <div className="flex items-center justify-between gap-4 border-b border-[#D6CCB9] bg-[#231D18] px-6 py-4 text-[#F6F1E7]">
-          <div className="flex items-center gap-2.5">
-            <Building2 className="h-5 w-5 text-[#FCD34D]" aria-hidden="true" />
-            <div>
-              <h2 id="expansion-modal-title" className="font-display text-xl font-bold">
+      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Building2 className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 id="expansion-modal-title" className="font-display text-lg font-bold sm:text-xl">
                 Mở rộng Quy mô Quán & Khu Bếp
               </h2>
               <p className="text-xs text-[#C7BAA5]">
@@ -53,14 +53,14 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             <span className="font-mono-num text-sm font-bold text-[#6EE7B7]">
               {formatVND(cash)}
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
               aria-label="Đóng cửa sổ Mở rộng Quán"
             >
               <X className="h-5 w-5" />
@@ -68,7 +68,7 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
           </div>
         </div>
 
-        <div className="grid flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-12">
+        <div className="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12">
           {/* Column 1: 4-Tier Floor Expansion */}
           <div className="space-y-3 md:col-span-7">
             <h3 className="text-sm font-bold text-[#231C16]">

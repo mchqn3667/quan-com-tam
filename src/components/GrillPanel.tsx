@@ -92,7 +92,7 @@ export function GrillPanel() {
 
       <div
         className={`grid grid-cols-3 gap-2 ${
-          grills.length > 3 ? 'max-h-[220px] overflow-y-auto pr-0.5' : ''
+          grills.length > 3 ? 'md:max-h-[220px] md:overflow-y-auto md:pr-0.5' : ''
         }`}
       >
         {grills.map((g) => {
@@ -200,7 +200,7 @@ export function GrillPanel() {
               <button
                 type="button"
                 onClick={() => interactGrill(g.id)}
-                className={`flex h-9 w-full items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${btnTone}`}
+                className={`flex min-h-[44px] w-full items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${btnTone}`}
               >
                 {g.status === 'burnt' && <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
                 <span>{actionText}</span>

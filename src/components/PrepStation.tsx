@@ -147,7 +147,7 @@ export function PrepStation() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => selectCustomer(c.id)}
-                  className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${
+                  className={`flex min-h-[44px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${
                     active
                       ? 'border-[#27211D] bg-[#27211D] text-white'
                       : 'border-[#D6CCB9] bg-white text-[#231C16] hover:bg-[#FAF7F2]'
@@ -277,7 +277,7 @@ export function PrepStation() {
                   type="button"
                   onClick={quickAssembleSelectedOrder}
                   disabled={!selectedCustomer}
-                  className="flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border border-[#1F5E55] bg-[#ECFDF5] px-2 text-xs font-bold text-[#1F5E55] transition-colors hover:bg-[#D1FAE5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                  className="flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg border border-[#1F5E55] bg-[#ECFDF5] px-2 text-xs font-bold text-[#1F5E55] transition-colors hover:bg-[#D1FAE5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                   title="Tủ kính Topping Đôi (+30% tốc độ lắp dĩa)"
                 >
                   <Zap className="h-3.5 w-3.5" aria-hidden="true" />
@@ -288,7 +288,7 @@ export function PrepStation() {
                 type="button"
                 onClick={resetPlateDraft}
                 disabled={!selectedCustomer}
-                className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#4A4036] transition-colors hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55]"
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#4A4036] transition-colors hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55]"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Làm lại dĩa</span>

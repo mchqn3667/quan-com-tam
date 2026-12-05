@@ -13,7 +13,7 @@ export function PauseModal() {
       aria-modal="true"
       aria-labelledby="pause-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] p-6 text-[#231C16] shadow-2xl">
+      <div className="max-h-[85vh] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] p-5 text-[#231C16] shadow-2xl sm:p-6">
         <h2 id="pause-title" className="font-display text-2xl font-bold text-[#231C16]">
           Đang tạm dừng
         </h2>
@@ -76,7 +76,7 @@ export function GameOverModal() {
       aria-modal="true"
       aria-labelledby="gameover-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#7F1D1D] bg-[#F6F2EA] p-6 text-[#231C16] shadow-2xl">
+      <div className="max-h-[85vh] w-full max-w-md overflow-y-auto overflow-x-hidden rounded-2xl border border-[#7F1D1D] bg-[#F6F2EA] p-5 text-[#231C16] shadow-2xl sm:p-6">
         <p className="text-xs font-bold text-[#DC2626]">Hết vốn vận hành</p>
         <h2 id="gameover-title" className="mt-1 font-display text-2xl font-bold text-[#231C16]">
           Quán Tạm Đóng Cửa

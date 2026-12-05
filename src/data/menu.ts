@@ -215,6 +215,7 @@ export interface TableEntity {
   label: string;
   variant?: 'table_inox' | 'table_vintage';
   rotation?: 0 | 90 | 180 | 270;
+  hasDirtyDishes?: boolean;
   x: number;
   y: number;
   width: number;

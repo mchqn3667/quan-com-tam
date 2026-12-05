@@ -38,21 +38,21 @@ export function DaySummaryModal() {
       aria-modal="true"
       aria-labelledby="day-summary-title"
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D6CCB9] bg-[#231D18] px-6 py-4 text-[#F6F1E7]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div>
             <p className="text-xs font-semibold text-[#FCD34D]">Chốt sổ lúc 21:00</p>
-            <h2 id="day-summary-title" className="font-display text-2xl font-bold">
+            <h2 id="day-summary-title" className="font-display text-xl font-bold sm:text-2xl">
               Tổng Kết Ngày {day}
             </h2>
           </div>
 
-          <div className="flex items-center gap-6 text-sm whitespace-nowrap">
+          <div className="flex items-center gap-4 text-sm whitespace-nowrap sm:gap-6">
             <div>
               <div className="text-xs text-[#A89B8B]">Số dư hiện tại</div>
               <div
-                className={`font-mono-num text-lg font-bold ${
+                className={`font-mono-num text-base font-bold sm:text-lg ${
                   isBankrupt ? 'text-[#F87171]' : 'text-[#6EE7B7]'
                 }`}
               >
@@ -62,7 +62,7 @@ export function DaySummaryModal() {
             <div className="h-8 w-px bg-[#3D342C]" aria-hidden="true" />
             <div>
               <div className="text-xs text-[#A89B8B]">Danh tiếng</div>
-              <div className="flex items-center gap-1 font-mono-num text-lg font-bold text-[#FEF3C7]">
+              <div className="flex items-center gap-1 font-mono-num text-base font-bold text-[#FEF3C7] sm:text-lg">
                 <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
                 <span>{reputation.toFixed(1)}</span>
                 <span
@@ -78,7 +78,7 @@ export function DaySummaryModal() {
         </div>
 
         {/* Main 2-Column Body: Accounting Ledger + Shop Upgrades */}
-        <div className="grid flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-12">
+        <div className="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12">
           {/* Left Column: Financial & Customer Ledger */}
           <div className="space-y-4 md:col-span-5">
             <h3 className="text-sm font-bold text-[#231C16]">
