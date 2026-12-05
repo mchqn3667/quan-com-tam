@@ -1,0 +1,484 @@
+export type MenuItemId =
+  | 'com'
+  | 'suon'
+  | 'bi'
+  | 'cha'
+  | 'opla'
+  | 'mohanh'
+  | 'dochua'
+  | 'canh';
+
+export type MenuItemCategory = 'base' | 'main' | 'topping' | 'side';
+
+export interface MenuItemDefinition {
+  id: MenuItemId;
+  name: string;
+  shortName: string;
+  category: MenuItemCategory;
+  /** Ingredient cost in VND. For `suon`, raw pork cost is deducted when placed on the grill. */
+  cost: number;
+  /** Selling price contribution in VND. */
+  price: number;
+  /** Whether ingredient cost is paid upfront on the grill rather than at assembly time. */
+  paidOnGrill?: boolean;
+  /** Visual accent color used on plates and order bubbles. */
+  swatch: string;
+}
+
+export const MENU_ITEMS: Record<MenuItemId, MenuItemDefinition> = {
+  com: {
+    id: 'com',
+    name: 'Cơm tấm',
+    shortName: 'Cơm',
+    category: 'base',
+    cost: 5_000,
+    price: 12_000,
+    swatch: '#FAF6EE',
+  },
+  suon: {
+    id: 'suon',
+    name: 'Sườn nướng chín',
+    shortName: 'Sườn',
+    category: 'main',
+    cost: 12_000,
+    price: 28_000,
+    paidOnGrill: true,
+    swatch: '#B94E1E',
+  },
+  bi: {
+    id: 'bi',
+    name: 'Bì sợi',
+    shortName: 'Bì',
+    category: 'main',
+    cost: 4_000,
+    price: 10_000,
+    swatch: '#D9A76A',
+  },
+  cha: {
+    id: 'cha',
+    name: 'Chả trứng',
+    shortName: 'Chả',
+    category: 'main',
+    cost: 6_000,
+    price: 12_000,
+    swatch: '#E5A93B',
+  },
+  opla: {
+    id: 'opla',
+    name: 'Trứng ốp la',
+    shortName: 'Ốp la',
+    category: 'main',
+    cost: 4_000,
+    price: 8_000,
+    swatch: '#F4B41A',
+  },
+  mohanh: {
+    id: 'mohanh',
+    name: 'Mỡ hành',
+    shortName: 'Mỡ hành',
+    category: 'topping',
+    cost: 1_000,
+    price: 0,
+    swatch: '#3D8C40',
+  },
+  dochua: {
+    id: 'dochua',
+    name: 'Đồ chua',
+    shortName: 'Đồ chua',
+    category: 'topping',
+    cost: 1_000,
+    price: 0,
+    swatch: '#E8733A',
+  },
+  canh: {
+    id: 'canh',
+    name: 'Canh khổ qua',
+    shortName: 'Canh',
+    category: 'side',
+    cost: 5_000,
+    price: 12_000,
+    swatch: '#4D9162',
+  },
+};
+
+export const MAIN_ITEM_IDS: MenuItemId[] = ['suon', 'bi', 'cha', 'opla'];
+export const EXTRA_ITEM_IDS: MenuItemId[] = ['mohanh', 'dochua', 'canh'];
+
+/** Core financial and schedule constants */
+export const ECONOMY_CONFIG = {
+  startingCash: 2_000_000,
+  startingReputation: 3.0,
+  minReputation: 1.0,
+  maxReputation: 5.0,
+  dailyRent: 150_000,
+  rawPorkCost: MENU_ITEMS.suon.cost,
+  baseWarmingTrayCapacity: 4,
+  upgradedWarmingTrayCapacity: 6,
+  goldenTipMultiplier: 1.2,
+  baseTipRate: 0.12,
+  dayStartMinute: 6 * 60 + 30, // 06:30
+  dayEndMinute: 21 * 60, // 21:00
+  /** 870 game minutes / 150 real seconds (~2.5 min at 1x) = 5.8 game min per real sec */
+  gameMinutesPerRealSec: 870 / 150,
+  peakHours: [
+    { start: 7 * 60, end: 8 * 60 + 30, label: 'Cao điểm sáng (07:00–08:30)' },
+    { start: 11 * 60 + 30, end: 13 * 60, label: 'Cao điểm trưa (11:30–13:00)' },
+  ],
+  grillZones: {
+    defaultGoldenStart: 55,
+    defaultGoldenEnd: 85,
+    honeyGoldenStart: 50,
+    honeyGoldenEnd: 88,
+    baseCookRatePerSec: 7.4, // ~7.4s to golden, ~4s golden window
+  },
+} as const;
+
+export type UpgradeId =
+  | 'charcoal_fan'
+  | 'warming_tray'
+  | 'honey_marinade'
+  | 'iced_tea_fan'
+  | 'golden_cabinet';
+
+export interface ShopUpgrade {
+  id: UpgradeId;
+  name: string;
+  description: string;
+  cost: number;
+  minDay: number;
+  minReputation: number;
+  effectSummary: string;
+}
+
+export const SHOP_UPGRADES: ShopUpgrade[] = [
+  {
+    id: 'warming_tray',
+    name: 'Khay giữ nóng inox lớn',
+    description: 'Mở rộng khay đựng sườn chín để tích trữ trước giờ cao điểm sáng và trưa.',
+    cost: 350_000,
+    minDay: 1,
+    minReputation: 3.0,
+    effectSummary: 'Sức chứa khay: 4 → 6 miếng',
+  },
+  {
+    id: 'charcoal_fan',
+    name: 'Quạt thổi than công nghiệp',
+    description: 'Giúp bếp than cháy đều và đỏ hồng, rút ngắn thời gian nướng mỗi miếng sườn.',
+    cost: 450_000,
+    minDay: 1,
+    minReputation: 3.0,
+    effectSummary: 'Tốc độ nướng +25%',
+  },
+  {
+    id: 'honey_marinade',
+    name: 'Công thức ướp sườn mật ong',
+    description: 'Sườn bóng đẹp khó cháy hơn và thực khách sẵn sàng thưởng thêm tiền tip.',
+    cost: 600_000,
+    minDay: 1,
+    minReputation: 3.3,
+    effectSummary: 'Vùng vàng thơm 50–88% · Tip +15%',
+  },
+  {
+    id: 'iced_tea_fan',
+    name: 'Trà đá miễn phí & Quạt trần',
+    description: 'Giữ không khí quán mát mẻ dễ chịu, khách sẵn lòng đợi lâu hơn vào giờ đông.',
+    cost: 550_000,
+    minDay: 1,
+    minReputation: 3.5,
+    effectSummary: 'Kiên nhẫn khách +25%',
+  },
+  {
+    id: 'golden_cabinet',
+    name: 'Tủ kính đèn vàng thu hút',
+    description: 'Hương thơm và ánh đèn ấm áp hút thêm thực khách ghé quán, tăng điểm danh tiếng.',
+    cost: 800_000,
+    minDay: 2,
+    minReputation: 3.8,
+    effectSummary: 'Khách vào +20% · Thưởng sao +25%',
+  },
+];
+
+/** Dynamic grid layout definitions (no hardcoded 0..2 indices in renderer/engine) */
+export interface GridFixture {
+  id: string;
+  type: 'door' | 'counter' | 'trash';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label: string;
+}
+
+export interface TableEntity {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Grid coordinate where the customer sits */
+  seatX: number;
+  seatY: number;
+  /** Grid coordinate where the served plate rests */
+  plateX: number;
+  plateY: number;
+}
+
+export interface GrillConfig {
+  id: string;
+  label: string;
+  hotkey: string;
+  x: number;
+  y: number;
+}
+
+export interface ShopLayoutConfig {
+  gridWidth: number;
+  gridHeight: number;
+  fixtures: GridFixture[];
+  grills: GrillConfig[];
+  tables: TableEntity[];
+}
+
+export const INITIAL_SHOP_LAYOUT: ShopLayoutConfig = {
+  gridWidth: 12,
+  gridHeight: 9,
+  fixtures: [
+    {
+      id: 'door-main',
+      type: 'door',
+      x: 5,
+      y: 8,
+      width: 2,
+      height: 1,
+      label: 'Cửa vào',
+    },
+    {
+      id: 'counter-glass',
+      type: 'counter',
+      x: 1,
+      y: 1,
+      width: 4,
+      height: 2,
+      label: 'Tủ cơm kính',
+    },
+    {
+      id: 'trash-bin',
+      type: 'trash',
+      x: 10,
+      y: 1,
+      width: 1,
+      height: 1,
+      label: 'Thùng rác',
+    },
+  ],
+  grills: [
+    { id: 'grill-1', label: 'Vỉ 1', hotkey: '1', x: 6, y: 1 },
+    { id: 'grill-2', label: 'Vỉ 2', hotkey: '2', x: 7, y: 1 },
+    { id: 'grill-3', label: 'Vỉ 3', hotkey: '3', x: 8, y: 1 },
+  ],
+  tables: [
+    {
+      id: 'table-1',
+      label: 'Bàn 1',
+      x: 1,
+      y: 4,
+      width: 2,
+      height: 2,
+      seatX: 2.0,
+      seatY: 6.15,
+      plateX: 2.0,
+      plateY: 5.0,
+    },
+    {
+      id: 'table-2',
+      label: 'Bàn 2',
+      x: 5,
+      y: 4,
+      width: 2,
+      height: 2,
+      seatX: 6.0,
+      seatY: 6.15,
+      plateX: 6.0,
+      plateY: 5.0,
+    },
+    {
+      id: 'table-3',
+      label: 'Bàn 3',
+      x: 9,
+      y: 4,
+      width: 2,
+      height: 2,
+      seatX: 10.0,
+      seatY: 6.15,
+      plateX: 10.0,
+      plateY: 5.0,
+    },
+  ],
+};
+
+export function calculateOrderPrice(items: MenuItemId[]): number {
+  return items.reduce((sum, id) => sum + MENU_ITEMS[id].price, 0);
+}
+
+/** Calculates ingredient cost paid at serving time (excludes raw pork already paid on grill). */
+export function calculateAssemblyCost(items: MenuItemId[]): number {
+  return items.reduce((sum, id) => {
+    const def = MENU_ITEMS[id];
+    return sum + (def.paidOnGrill ? 0 : def.cost);
+  }, 0);
+}
+
+/** Total full ingredient cost of a plate including pork (for transparent UI display). */
+export function calculateTotalPlateCost(items: MenuItemId[]): number {
+  return items.reduce((sum, id) => sum + MENU_ITEMS[id].cost, 0);
+}
+
+export function formatVND(amount: number): string {
+  const sign = amount < 0 ? '-' : '';
+  const abs = Math.round(Math.abs(amount));
+  return `${sign}${abs.toLocaleString('vi-VN')}đ`;
+}
+
+export function formatGameTime(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.floor(totalMinutes));
+  const hours = Math.floor(clamped / 60);
+  const mins = clamped % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}
+
+export function getActivePeakPeriod(totalMinutes: number): string | null {
+  for (const peak of ECONOMY_CONFIG.peakHours) {
+    if (totalMinutes >= peak.start && totalMinutes <= peak.end) {
+      return peak.label;
+    }
+  }
+  return null;
+}
+
+export interface CustomerPersona {
+  name: string;
+  shirtColor: string;
+  hairColor: string;
+  skinColor: string;
+  accentColor: string;
+  roleTag: string;
+}
+
+export const CUSTOMER_PERSONAS: CustomerPersona[] = [
+  {
+    name: 'Anh Minh',
+    shirtColor: '#2E6F95',
+    hairColor: '#241C18',
+    skinColor: '#F2C9A5',
+    accentColor: '#1E4C68',
+    roleTag: 'Văn phòng',
+  },
+  {
+    name: 'Chị Thảo',
+    shirtColor: '#C45B6E',
+    hairColor: '#2D201B',
+    skinColor: '#F6D2B2',
+    accentColor: '#91384A',
+    roleTag: 'Khách quen',
+  },
+  {
+    name: 'Chú Hùng',
+    shirtColor: '#4E7D54',
+    hairColor: '#5B5956',
+    skinColor: '#E5B78E',
+    accentColor: '#2F5535',
+    roleTag: 'Tài xế',
+  },
+  {
+    name: 'Bạn Vy',
+    shirtColor: '#D98E32',
+    hairColor: '#2A1D16',
+    skinColor: '#F5CEAC',
+    accentColor: '#A66318',
+    roleTag: 'Sinh viên',
+  },
+  {
+    name: 'Cô Lan',
+    shirtColor: '#6C5A8E',
+    hairColor: '#484340',
+    skinColor: '#ECC19B',
+    accentColor: '#493B66',
+    roleTag: 'Hàng xóm',
+  },
+  {
+    name: 'Anh Khoa',
+    shirtColor: '#287D72',
+    hairColor: '#1E1916',
+    skinColor: '#EBBF98',
+    accentColor: '#19544C',
+    roleTag: 'Kỹ sư',
+  },
+];
+
+const ORDER_NOTES = {
+  withMohanhDochua: 'Cho thêm mỡ hành, đồ chua nha quán!',
+  noMohanh: 'Không lấy mỡ hành giúp mình nhé.',
+  noDochua: 'Đừng bỏ đồ chua nha.',
+  withCanh: 'Thêm chén canh khổ qua cho mát!',
+  quick: 'Làm nhanh giúp mình đang vội nha!',
+  fullCombo: 'Cho dĩa đặc biệt đầy đủ luôn quán ơi!',
+  simple: 'Ăn đơn giản vậy thôi, cảm ơn quán.',
+};
+
+export function generateRandomOrder(day: number): {
+  items: MenuItemId[];
+  note: string;
+} {
+  const items: MenuItemId[] = ['com'];
+  const r = Math.random();
+
+  // ~78% of customers want grilled pork chop (core signature dish)
+  const wantsSuon = r < 0.78;
+  if (wantsSuon) {
+    items.push('suon');
+  }
+
+  // Secondary main items
+  const otherMains: MenuItemId[] = ['bi', 'cha', 'opla'];
+  const extraMainCount = wantsSuon
+    ? Math.random() < (day >= 2 ? 0.65 : 0.48)
+      ? Math.random() < 0.32
+        ? 2
+        : 1
+      : 0
+    : Math.random() < 0.55
+      ? 2
+      : 1;
+
+  const shuffled = [...otherMains].sort(() => Math.random() - 0.5);
+  for (let i = 0; i < extraMainCount; i++) {
+    items.push(shuffled[i]);
+  }
+
+  // Toppings & side soup
+  const hasMohanh = Math.random() < 0.75;
+  const hasDochua = Math.random() < 0.7;
+  const hasCanh = Math.random() < 0.42;
+
+  if (hasMohanh) items.push('mohanh');
+  if (hasDochua) items.push('dochua');
+  if (hasCanh) items.push('canh');
+
+  let note = ORDER_NOTES.simple;
+  if (items.length >= 6) {
+    note = ORDER_NOTES.fullCombo;
+  } else if (!hasMohanh && hasDochua) {
+    note = ORDER_NOTES.noMohanh;
+  } else if (hasMohanh && !hasDochua) {
+    note = ORDER_NOTES.noDochua;
+  } else if (hasCanh) {
+    note = ORDER_NOTES.withCanh;
+  } else if (hasMohanh && hasDochua) {
+    note = ORDER_NOTES.withMohanhDochua;
+  } else if (Math.random() < 0.35) {
+    note = ORDER_NOTES.quick;
+  }
+
+  return { items, note };
+}

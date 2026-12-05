@@ -1,0 +1,6 @@
+{
+  "name": "Cơm Tấm Sài Gòn Simulator",
+  "description": "Web game mô phỏng quản lý và chế biến quán cơm tấm Sài Gòn trên nền HTML5 Canvas 2D với bếp than 3 vỉ, lắp ráp dĩa cơm theo đơn, hạch toán nguyên liệu và nâng cấp quán.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

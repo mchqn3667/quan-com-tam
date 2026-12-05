@@ -1,0 +1,267 @@
+import { Check, RotateCcw, Send } from 'lucide-react';
+import {
+  EXTRA_ITEM_IDS,
+  MAIN_ITEM_IDS,
+  MENU_ITEMS,
+  MenuItemId,
+  calculateOrderPrice,
+  calculateTotalPlateCost,
+  formatVND,
+} from '../data/menu';
+import { useGameStore } from '../store/useGameStore';
+import { PlatePreviewSvg } from './PlatePreviewSvg';
+
+export function PrepStation() {
+  const customers = useGameStore((s) => s.customers);
+  const tables = useGameStore((s) => s.tables);
+  const selectedCustomerId = useGameStore((s) => s.selectedCustomerId);
+  const plateDraft = useGameStore((s) => s.plateDraft);
+  const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
+  const feedback = useGameStore((s) => s.feedback);
+
+  const selectCustomer = useGameStore((s) => s.selectCustomer);
+  const togglePlateItem = useGameStore((s) => s.togglePlateItem);
+  const resetPlateDraft = useGameStore((s) => s.resetPlateDraft);
+  const serveSelectedCustomer = useGameStore((s) => s.serveSelectedCustomer);
+
+  const seatedCustomers = customers.filter((c) => c.status === 'seated');
+  const selectedCustomer = seatedCustomers.find((c) => c.id === selectedCustomerId) ?? null;
+
+  const getTableLabel = (tableId: string) =>
+    tables.find((t) => t.id === tableId)?.label ?? 'Bàn';
+
+  const orderPrice = selectedCustomer ? calculateOrderPrice(selectedCustomer.orderItems) : 0;
+  const orderCost = selectedCustomer ? calculateTotalPlateCost(selectedCustomer.orderItems) : 0;
+
+  const renderToggleButton = (itemId: MenuItemId) => {
+    const def = MENU_ITEMS[itemId];
+    const isSelected = plateDraft.includes(itemId);
+    const isPorkOut = itemId === 'suon' && warmingTrayCount <= 0 && !isSelected;
+
+    return (
+      <button
+        key={itemId}
+        type="button"
+        onClick={() => togglePlateItem(itemId)}
+        disabled={!selectedCustomer}
+        className={`flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55] disabled:cursor-not-allowed disabled:opacity-45 ${
+          isSelected
+            ? 'border-[#1F5E55] bg-[#1F5E55] text-white'
+            : isPorkOut
+              ? 'border-[#E5B8B8] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2]'
+              : 'border-[#D6CCB9] bg-white text-[#231C16] hover:border-[#A89B8B] hover:bg-[#FAF7F2]'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/15"
+            style={{ backgroundColor: def.swatch }}
+            aria-hidden="true"
+          />
+          <span className="truncate text-xs font-semibold">{def.name}</span>
+        </div>
+
+        <span
+          className={`font-mono-num text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+            isSelected ? 'text-[#D1FAE5]' : isPorkOut ? 'text-[#DC2626]' : 'text-[#65594C]'
+          }`}
+        >
+          {itemId === 'suon'
+            ? isPorkOut
+              ? 'Hết sườn'
+              : `Khay: ${warmingTrayCount}`
+            : def.price > 0
+              ? `+${(def.price / 1000).toFixed(0)}k`
+              : 'Kèm'}
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <section
+      aria-label="Trạm lắp ráp dĩa cơm"
+      className="flex flex-1 flex-col justify-between overflow-y-auto bg-[#F6F2EA] px-4 py-3.5 text-[#231C16]"
+    >
+      <div className="space-y-3">
+        {/* Header & Quick Seated Customer Switcher */}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#231C16]">Trạm lắp ráp dĩa cơm</h2>
+          <span className="text-xs text-[#65594C] whitespace-nowrap">
+            Khách đang đợi:{' '}
+            <strong className="font-mono-num text-[#231C16]">{seatedCustomers.length}</strong>
+          </span>
+        </div>
+
+        {/* Interactive customer tabs (click either Canvas or here) */}
+        {seatedCustomers.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Chọn khách đang ngồi">
+            {seatedCustomers.map((c) => {
+              const active = c.id === selectedCustomerId;
+              const tierLabel =
+                c.patienceTier === 'green'
+                  ? 'Thoải mái'
+                  : c.patienceTier === 'yellow'
+                    ? 'Đợi lâu'
+                    : 'Sắp đi';
+              const tierTone =
+                c.patienceTier === 'green'
+                  ? active
+                    ? 'text-[#A7F3D0]'
+                    : 'text-[#15803D]'
+                  : c.patienceTier === 'yellow'
+                    ? active
+                      ? 'text-[#FDE68A]'
+                      : 'text-[#B45309]'
+                    : active
+                      ? 'text-[#FECACA]'
+                      : 'text-[#DC2626]';
+
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => selectCustomer(c.id)}
+                  className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${
+                    active
+                      ? 'border-[#27211D] bg-[#27211D] text-white'
+                      : 'border-[#D6CCB9] bg-white text-[#231C16] hover:bg-[#FAF7F2]'
+                  }`}
+                >
+                  <span>{getTableLabel(c.tableId)}</span>
+                  <span aria-hidden="true" className="opacity-45">
+                    ·
+                  </span>
+                  <span className={tierTone}>{tierLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-[#DDD4C4] bg-[#EFE9DC] px-3.5 py-4 text-xs text-[#65594C]">
+            Chưa có khách ngồi bàn. Bấm đặt sườn lên bếp than để chuẩn bị sẵn cho giờ cao điểm!
+          </div>
+        )}
+
+        {/* Selected Customer Order Ticket */}
+        {selectedCustomer && (
+          <div className="rounded-lg border border-[#D6CCB9] bg-white p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#231C16]">
+                  {getTableLabel(selectedCustomer.tableId)} · {selectedCustomer.persona.name}{' '}
+                  <span className="font-normal text-[#65594C]">
+                    ({selectedCustomer.persona.roleTag})
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[#65594C]">
+                  “{selectedCustomer.orderNote}”
+                </p>
+              </div>
+              <div className="text-right whitespace-nowrap">
+                <div className="font-mono-num text-sm font-bold text-[#1F5E55]">
+                  {formatVND(orderPrice)}
+                </div>
+                <div className="font-mono-num text-[11px] text-[#7A6E61]">
+                  Vốn ~{formatVND(orderCost)}
+                </div>
+              </div>
+            </div>
+
+            {/* Required items inline checklist (unboxed typography, zero static pills) */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[#EAE3D5] pt-2 text-xs">
+              {selectedCustomer.orderItems.map((id) => {
+                const matched = plateDraft.includes(id);
+                return (
+                  <span
+                    key={id}
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      matched ? 'text-[#1F7A5A]' : 'text-[#231C16]'
+                    }`}
+                  >
+                    {matched && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    <span>{MENU_ITEMS[id].shortName}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Quick Plate Assembly Controls */}
+        <div className="space-y-2.5">
+          {/* Base + Main Dishes */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[#65594C]">
+              <span>Nền & Món mặn</span>
+              <span className="font-normal">Bấm để thêm/bỏ</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {renderToggleButton('com')}
+              {MAIN_ITEM_IDS.map((id) => renderToggleButton(id))}
+            </div>
+          </div>
+
+          {/* Toppings & Soup */}
+          <div>
+            <div className="mb-1.5 text-xs font-semibold text-[#65594C]">
+              Tùy chọn & Món kèm
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {EXTRA_ITEM_IDS.map((id) => renderToggleButton(id))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Live Plate Preview & Serve CTA */}
+      <div className="mt-3 space-y-2.5 border-t border-[#D6CCB9] pt-3">
+        <div className="flex items-center gap-3">
+          <PlatePreviewSvg items={plateDraft} />
+          <div className="flex flex-1 flex-col gap-2">
+            <button
+              type="button"
+              onClick={serveSelectedCustomer}
+              disabled={!selectedCustomer}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#C84B24] px-4 text-sm font-bold text-white transition-colors hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#C7BEB0] disabled:text-[#65594C] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24]"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              <span>Giao món (Enter)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetPlateDraft}
+              disabled={!selectedCustomer}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#4A4036] transition-colors hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Làm lại dĩa</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Inline contextual feedback line */}
+        {feedback && (
+          <p
+            role="status"
+            aria-live="polite"
+            className={`text-xs font-medium leading-snug ${
+              feedback.tone === 'success'
+                ? 'text-[#1F7A5A]'
+                : feedback.tone === 'error'
+                  ? 'text-[#DC2626]'
+                  : feedback.tone === 'warning'
+                    ? 'text-[#B45309]'
+                    : 'text-[#65594C]'
+            }`}
+          >
+            {feedback.message}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

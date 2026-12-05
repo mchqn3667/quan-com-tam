@@ -1,0 +1,140 @@
+import { Pause, Play, Star, Volume2, VolumeX } from 'lucide-react';
+import { formatGameTime, formatVND } from '../data/menu';
+import { useGameStore } from '../store/useGameStore';
+
+export function TopHud() {
+  const day = useGameStore((s) => s.day);
+  const displayMinute = useGameStore((s) => s.displayMinute);
+  const peakLabel = useGameStore((s) => s.peakLabel);
+  const cash = useGameStore((s) => s.cash);
+  const reputation = useGameStore((s) => s.reputation);
+  const phase = useGameStore((s) => s.phase);
+  const speed = useGameStore((s) => s.speed);
+  const muted = useGameStore((s) => s.muted);
+  const togglePause = useGameStore((s) => s.togglePause);
+  const setSpeed = useGameStore((s) => s.setSpeed);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+
+  const isPaused = phase === 'PAUSED';
+
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2.5 text-[#F6F1E7] sm:px-6">
+      {/* Left: Brand + Day & Clock */}
+      <div className="flex items-center gap-4 min-w-0">
+        <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
+          Cơm Tấm Sài Gòn
+        </h1>
+
+        <span aria-hidden="true" className="hidden h-4 w-px bg-[#443A31] sm:inline-block" />
+
+        <div className="flex items-center gap-2.5 text-sm text-[#D6CBB8] whitespace-nowrap">
+          <span className="font-semibold text-[#F6F1E7] tabular-nums">Ngày {day}</span>
+          <span aria-hidden="true" className="text-[#786C5E]">
+            ·
+          </span>
+          <span className="font-mono-num text-base font-bold text-[#FCD34D]">
+            {formatGameTime(displayMinute)}
+          </span>
+          {peakLabel && (
+            <>
+              <span aria-hidden="true" className="text-[#786C5E]">
+                ·
+              </span>
+              <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Center: Cash & Reputation (clean unboxed metrics with tabular-nums) */}
+      <div className="flex items-center gap-5 text-sm whitespace-nowrap">
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-[#A89B8B]">Ngân quỹ</span>
+          <span
+            className={`font-mono-num text-base font-bold ${
+              cash < 200_000 ? 'text-[#F87171]' : 'text-[#6EE7B7]'
+            }`}
+          >
+            {formatVND(cash)}
+          </span>
+        </div>
+
+        <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
+
+        <div className="flex items-center gap-1.5">
+          <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
+          <span className="font-mono-num text-base font-bold text-[#FEF3C7]">
+            {reputation.toFixed(1)}
+          </span>
+          <span className="text-xs text-[#A89B8B]">/ 5.0 sao</span>
+        </div>
+      </div>
+
+      {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute */}
+      <div className="flex items-center gap-2 shrink-0">
+        <div
+          className="flex items-center gap-1 rounded-lg border border-[#3A3129] bg-[#27211D] p-1"
+          role="group"
+          aria-label="Tốc độ thời gian"
+        >
+          <button
+            type="button"
+            onClick={togglePause}
+            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
+              isPaused
+                ? 'bg-[#C84B24] text-white'
+                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+            }`}
+            title="Tạm dừng hoặc tiếp tục (Phím Space)"
+          >
+            {isPaused ? (
+              <>
+                <Play className="h-3.5 w-3.5" />
+                <span>Tiếp tục</span>
+              </>
+            ) : (
+              <>
+                <Pause className="h-3.5 w-3.5" />
+                <span>Tạm dừng</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSpeed(1)}
+            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
+              !isPaused && speed === 1
+                ? 'bg-[#1F5E55] text-white'
+                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+            }`}
+          >
+            1x
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSpeed(2)}
+            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
+              !isPaused && speed === 2
+                ? 'bg-[#D4841A] text-[#1C1815]'
+                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+            }`}
+          >
+            2x
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+          title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+          className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+        >
+          {muted ? <VolumeX className="h-4 w-4 text-[#F87171]" /> : <Volume2 className="h-4 w-4" />}
+        </button>
+      </div>
+    </header>
+  );
+}
