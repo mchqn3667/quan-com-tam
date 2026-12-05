@@ -1,15 +1,30 @@
-import { Pause, Play, Sparkles, Star, Volume2, VolumeX, ZapOff } from 'lucide-react';
+import { useState } from 'react';
+import {
+  MapPin,
+  Pause,
+  Play,
+  Sparkles,
+  Star,
+  Volume2,
+  VolumeX,
+  ZapOff,
+} from 'lucide-react';
+import { BRANCHES } from '../data/branches';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { ChainModal } from './ChainModal';
 
 export function TopHud() {
+  const [chainOpen, setChainOpen] = useState(false);
+
   const day = useGameStore((s) => s.day);
   const displayMinute = useGameStore((s) => s.displayMinute);
   const peakLabel = useGameStore((s) => s.peakLabel);
   const cash = useGameStore((s) => s.cash);
   const reputation = useGameStore((s) => s.reputation);
   const ambiancePoints = useGameStore((s) => s.ambiancePoints);
-  const shopEffects = useGameStore((s) => s.shopEffects);
+  const activeBranchId = useGameStore((s) => s.activeBranchId);
+  const branches = useGameStore((s) => s.branches);
   const isPowerOutageActive = useGameStore((s) => s.isPowerOutageActive);
   const specialComboChance = useGameStore((s) => s.specialComboChance);
   const phase = useGameStore((s) => s.phase);
@@ -21,167 +36,184 @@ export function TopHud() {
 
   const isPaused = phase === 'PAUSED';
   const isPrep = phase === 'MORNING_PREP';
-
-  const ambianceTooltip =
-    shopEffects.ambianceTiers > 0
-      ? `Thẩm mỹ ${ambiancePoints} điểm (Cấp ${shopEffects.ambianceTiers}): +${Math.round(shopEffects.ambiancePatienceBonus * 100)}% kiên nhẫn, +${Math.round(shopEffects.ambianceTipBonus * 100)}% tiền tip, +${Math.round(shopEffects.ambianceFullToppingBonus * 100)}% Suất Đặc Biệt`
-      : 'Mỗi 20 điểm Thẩm Mỹ cộng +5% kiên nhẫn, +4% tiền tip và +3% Suất Đặc Biệt';
+  const activeBranch = BRANCHES[activeBranchId];
+  const unlockedCount = Object.values(branches).filter((b) => b.unlocked).length;
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2.5 text-[#F6F1E7] sm:px-6">
-      {/* Left: Brand + Day & Clock */}
-      <div className="flex items-center gap-4 min-w-0">
-        <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
-          Cơm Tấm Sài Gòn
-        </h1>
+    <>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2.5 text-[#F6F1E7] sm:px-6">
+        {/* Left: Brand + Active Branch + Day & Clock */}
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
+            Cơm Tấm Sài Gòn
+          </h1>
 
-        <span aria-hidden="true" className="hidden h-4 w-px bg-[#443A31] sm:inline-block" />
-
-        <div className="flex items-center gap-2.5 text-sm text-[#D6CBB8] whitespace-nowrap">
-          <span className="font-semibold text-[#F6F1E7] tabular-nums">Ngày {day}</span>
-          <span aria-hidden="true" className="text-[#786C5E]">
-            ·
-          </span>
-          <span className="font-mono-num text-base font-bold text-[#FCD34D]">
-            {formatGameTime(displayMinute)}
-          </span>
-          {isPrep ? (
-            <>
-              <span aria-hidden="true" className="text-[#786C5E]">
-                ·
-              </span>
-              <span className="text-xs font-semibold text-[#FBBF24]">Chuẩn bị sáng</span>
-            </>
-          ) : (
-            <>
-              {peakLabel && (
-                <>
-                  <span aria-hidden="true" className="text-[#786C5E]">
-                    ·
-                  </span>
-                  <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
-                </>
-              )}
-              {isPowerOutageActive && (
-                <span className="inline-flex items-center gap-1 rounded bg-[#7F1D1D] px-2 py-0.5 text-xs font-bold text-[#FECACA]">
-                  <ZapOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  Cúp điện
-                </span>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Center: Cash, Reputation & Ambiance Score */}
-      <div className="flex flex-wrap items-center gap-4 text-sm whitespace-nowrap sm:gap-5">
-        <div className="flex items-baseline gap-2">
-          <span className="text-xs text-[#A89B8B]">Ngân quỹ</span>
-          <span
-            className={`font-mono-num text-base font-bold ${
-              cash < 200_000 ? 'text-[#F87171]' : 'text-[#6EE7B7]'
-            }`}
-          >
-            {formatVND(cash)}
-          </span>
-        </div>
-
-        <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
-
-        <div className="flex items-center gap-1.5">
-          <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
-          <span className="font-mono-num text-base font-bold text-[#FEF3C7]">
-            {reputation.toFixed(1)}
-          </span>
-          <span className="text-xs text-[#A89B8B]">/ 5.0 sao</span>
-        </div>
-
-        <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
-
-        <div
-          className="flex items-center gap-1.5 cursor-help"
-          title={ambianceTooltip}
-        >
-          <Sparkles className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
-          <span className="text-xs text-[#A89B8B]">Thẩm mỹ</span>
-          <span className="font-mono-num text-base font-bold text-[#FDE68A]">
-            {ambiancePoints}
-          </span>
-          <span className="text-xs text-[#A89B8B]">đ</span>
-          <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
-            Đặc biệt {Math.round(specialComboChance * 100)}%
-          </span>
-        </div>
-      </div>
-
-      {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute */}
-      <div className="flex items-center gap-2 shrink-0">
-        <div
-          className="flex items-center gap-1 rounded-lg border border-[#3A3129] bg-[#27211D] p-1"
-          role="group"
-          aria-label="Tốc độ thời gian"
-        >
           <button
             type="button"
-            disabled={isPrep}
-            onClick={togglePause}
-            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
-              isPaused
-                ? 'bg-[#C84B24] text-white'
-                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
-            }`}
-            title="Tạm dừng hoặc tiếp tục (Phím Space)"
+            onClick={() => setChainOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] whitespace-nowrap shrink-0"
+            title="Mở Bản đồ Chuỗi 4 Chi nhánh Sài Gòn"
           >
-            {isPaused ? (
+            <MapPin className="h-3.5 w-3.5 text-[#FB923C]" aria-hidden="true" />
+            <span>{activeBranch.name}</span>
+            <span className="rounded bg-[#3A3129] px-1.5 py-0.5 font-mono-num text-[10px] text-[#F6F1E7]">
+              Bản đồ Chuỗi ({unlockedCount}/4)
+            </span>
+          </button>
+
+          <div className="flex items-center gap-2 text-sm text-[#D6CBB8] whitespace-nowrap">
+            <span className="font-semibold text-[#F6F1E7] tabular-nums">Ngày {day}</span>
+            <span aria-hidden="true" className="text-[#786C5E]">
+              ·
+            </span>
+            <span className="font-mono-num text-base font-bold text-[#FCD34D]">
+              {formatGameTime(displayMinute)}
+            </span>
+            {isPrep ? (
               <>
-                <Play className="h-3.5 w-3.5" />
-                <span>Tiếp tục</span>
+                <span aria-hidden="true" className="text-[#786C5E]">
+                  ·
+                </span>
+                <span className="text-xs font-semibold text-[#FBBF24]">Chuẩn bị sáng</span>
               </>
             ) : (
               <>
-                <Pause className="h-3.5 w-3.5" />
-                <span>Tạm dừng</span>
+                {peakLabel && (
+                  <>
+                    <span aria-hidden="true" className="text-[#786C5E]">
+                      ·
+                    </span>
+                    <span className="text-xs font-semibold text-[#FB923C]">
+                      Cao điểm x2
+                    </span>
+                  </>
+                )}
+                {isPowerOutageActive && (
+                  <span className="inline-flex items-center gap-1 rounded bg-[#7F1D1D] px-2 py-0.5 text-xs font-bold text-[#FECACA]">
+                    <ZapOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    Cúp điện
+                  </span>
+                )}
               </>
             )}
-          </button>
-
-          <button
-            type="button"
-            disabled={isPrep}
-            onClick={() => setSpeed(1)}
-            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
-              !isPaused && !isPrep && speed === 1
-                ? 'bg-[#1F5E55] text-white'
-                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
-            }`}
-          >
-            1x
-          </button>
-
-          <button
-            type="button"
-            disabled={isPrep}
-            onClick={() => setSpeed(2)}
-            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
-              !isPaused && !isPrep && speed === 2
-                ? 'bg-[#D4841A] text-[#1C1815]'
-                : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
-            }`}
-          >
-            2x
-          </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleMute}
-          aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-          title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-          className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
-        >
-          {muted ? <VolumeX className="h-4 w-4 text-[#F87171]" /> : <Volume2 className="h-4 w-4" />}
-        </button>
-      </div>
-    </header>
+        {/* Center: Shared Cash, Brand Reputation & Ambiance Score */}
+        <div className="flex flex-wrap items-center gap-4 text-sm whitespace-nowrap">
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs text-[#A89B8B]">Ngân quỹ</span>
+            <span
+              className={`font-mono-num text-base font-bold ${
+                cash < 200_000 ? 'text-[#F87171]' : 'text-[#6EE7B7]'
+              }`}
+            >
+              {formatVND(cash)}
+            </span>
+          </div>
+
+          <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
+
+          <div className="flex items-center gap-1.5">
+            <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
+            <span className="font-mono-num text-base font-bold text-[#FEF3C7]">
+              {reputation.toFixed(1)}
+            </span>
+            <span className="text-xs text-[#A89B8B]">/ 5.0</span>
+          </div>
+
+          <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
+
+          <div
+            className="flex items-center gap-1.5 cursor-help"
+            title={`Điểm Thẩm Mỹ chi nhánh: ${ambiancePoints}đ · Tỉ lệ Suất Đặc Biệt: ${Math.round(specialComboChance * 100)}% · Hệ số giá: x${activeBranch.priceMultiplier}`}
+          >
+            <Sparkles className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
+            <span className="text-xs text-[#A89B8B]">Thẩm mỹ</span>
+            <span className="font-mono-num text-base font-bold text-[#FDE68A]">
+              {ambiancePoints}đ
+            </span>
+            <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
+              Đặc biệt {Math.round(specialComboChance * 100)}%
+            </span>
+          </div>
+        </div>
+
+        {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            className="flex items-center gap-1 rounded-lg border border-[#3A3129] bg-[#27211D] p-1"
+            role="group"
+            aria-label="Tốc độ thời gian"
+          >
+            <button
+              type="button"
+              disabled={isPrep}
+              onClick={togglePause}
+              className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+                isPaused
+                  ? 'bg-[#C84B24] text-white'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+              }`}
+              title="Tạm dừng hoặc tiếp tục (Phím Space)"
+            >
+              {isPaused ? (
+                <>
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Tiếp tục</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5" />
+                  <span>Tạm dừng</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isPrep}
+              onClick={() => setSpeed(1)}
+              className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+                !isPaused && !isPrep && speed === 1
+                  ? 'bg-[#1F5E55] text-white'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+              }`}
+            >
+              1x
+            </button>
+
+            <button
+              type="button"
+              disabled={isPrep}
+              onClick={() => setSpeed(2)}
+              className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+                !isPaused && !isPrep && speed === 2
+                  ? 'bg-[#D4841A] text-[#1C1815]'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+              }`}
+            >
+              2x
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+          >
+            {muted ? (
+              <VolumeX className="h-4 w-4 text-[#F87171]" />
+            ) : (
+              <Volume2 className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
+    </>
   );
 }

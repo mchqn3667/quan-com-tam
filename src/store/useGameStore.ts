@@ -1,5 +1,16 @@
 import { create } from 'zustand';
 import {
+  BRANCHES,
+  BRANCH_LIST,
+  BRANCH_MANAGER_SALARY,
+  BackgroundBranchReport,
+  BranchId,
+  BranchRuntimeData,
+  computeBackgroundBranchReport,
+  computeBranchDailyRent,
+  createInitialBranchesMap,
+} from '../data/branches';
+import {
   BACKUP_GENERATOR_UPGRADE,
   DOUBLE_TOPPING_CABINET_UPGRADE,
   ExpansionLevel,
@@ -174,6 +185,7 @@ export interface DayStats {
   perfectCount: number;
   startReputation: number;
   startCash: number;
+  branchReports: BackgroundBranchReport[];
 }
 
 export interface FeedbackNotice {
@@ -186,6 +198,10 @@ export interface GameStoreState {
   phase: GamePhase;
   speed: GameSpeed;
   muted: boolean;
+
+  // Phase 4: Multi-Branch Saigon Chain
+  activeBranchId: BranchId;
+  branches: Record<BranchId, BranchRuntimeData>;
 
   // Phase 2 & 3: Shop Scale, Build Mode & Kitchen Capacity
   expansionLevel: ExpansionLevel;
@@ -290,6 +306,11 @@ export interface GameStoreState {
   hireStaff: (role: StaffRole) => void;
   fireStaff: (staffId: string) => void;
   upgradeStaff: (staffId: string) => void;
+
+  // Phase 4 Actions: Multi-Branch Chain Management
+  unlockBranch: (branchId: BranchId) => boolean;
+  switchActiveBranch: (branchId: BranchId) => boolean;
+  toggleBranchManager: (branchId: BranchId) => boolean;
 
   // Kitchen & service interactions
   interactGrill: (grillId: string) => void;
@@ -457,13 +478,14 @@ function createInitialDayStats(
   cash: number,
   reputation: number,
   expansionLevel: ExpansionLevel = 1,
+  branchId: BranchId = 'xom_chieu',
 ): DayStats {
   return {
     revenue: 0,
     tips: 0,
     ingredientCost: 0,
     burntPorkCount: 0,
-    rentCost: getExpansionTier(expansionLevel).dailyRent,
+    rentCost: computeBranchDailyRent(branchId, expansionLevel),
     staffSalaryCost: 0,
     spoiledUnits: 0,
     servedCount: 0,
@@ -471,6 +493,7 @@ function createInitialDayStats(
     perfectCount: 0,
     startReputation: reputation,
     startCash: cash,
+    branchReports: [],
   };
 }
 
@@ -562,14 +585,42 @@ function recomputeSpecialCombo(
   expansionLevel: ExpansionLevel,
   marketingEffects: MarketingEffectsSummary,
   reputation: number,
+  branchId: BranchId = 'xom_chieu',
 ): number {
   const tier = getExpansionTier(expansionLevel);
+  const branch = BRANCHES[branchId];
   return calculateSpecialComboChance({
     ambianceFullToppingBonus: shopEffects.ambianceFullToppingBonus,
-    expansionSpecialBonus: tier.specialComboBonus,
+    expansionSpecialBonus: tier.specialComboBonus + branch.specialComboBonus,
     marketingSpecialBonus: marketingEffects.specialComboBonus,
     reputation,
   });
+}
+
+function snapshotActiveBranch(
+  state: GameStoreState,
+  overrides: Partial<BranchRuntimeData> = {},
+): Record<BranchId, BranchRuntimeData> {
+  const current = state.branches[state.activeBranchId];
+  return {
+    ...state.branches,
+    [state.activeBranchId]: {
+      ...current,
+      branchId: state.activeBranchId,
+      unlocked: true,
+      expansionLevel: state.expansionLevel,
+      gridWidth: state.gridWidth,
+      gridHeight: state.gridHeight,
+      grillLevel: state.grillLevel,
+      warmingTrayLevel: state.warmingTrayLevel,
+      hasDoubleToppingCabinet: state.hasDoubleToppingCabinet,
+      hasGenerator: state.hasGenerator,
+      furniture: state.furniture,
+      staff: state.staff,
+      ambiancePoints: state.ambiancePoints,
+      ...overrides,
+    },
+  };
 }
 
 function getTakeoutSpot(
@@ -641,7 +692,8 @@ function getRequiredPlateIngredients(draft: MenuItemId[]): IngredientId[] {
   return list;
 }
 
-const initialFurniture = createInitialPlacedFurniture();
+const initialBranches = createInitialBranchesMap();
+const initialFurniture = initialBranches.xom_chieu.furniture;
 const initialDerived = deriveShopLayout(
   INITIAL_SHOP_LAYOUT.gridWidth,
   INITIAL_SHOP_LAYOUT.gridHeight,
@@ -655,6 +707,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   phase: 'TITLE_MENU',
   speed: 1,
   muted: false,
+
+  activeBranchId: 'xom_chieu',
+  branches: initialBranches,
 
   expansionLevel: 1,
   shopTier: 0,
@@ -680,6 +735,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     1,
     initialMarketing,
     ECONOMY_CONFIG.startingReputation,
+    'xom_chieu',
   ),
 
   inventory: getStarterInventory(),
@@ -723,7 +779,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startGame: () => {
     soundEngine.playUpgradeOrSummary();
-    const freshFurniture = createInitialPlacedFurniture();
+    const freshBranches = createInitialBranchesMap();
+    const freshFurniture = freshBranches.xom_chieu.furniture;
     const derived = deriveShopLayout(
       INITIAL_SHOP_LAYOUT.gridWidth,
       INITIAL_SHOP_LAYOUT.gridHeight,
@@ -736,6 +793,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       phase: 'MORNING_PREP',
       speed: 1,
+      activeBranchId: 'xom_chieu',
+      branches: freshBranches,
       expansionLevel: 1,
       shopTier: 0,
       gridWidth: INITIAL_SHOP_LAYOUT.gridWidth,
@@ -759,6 +818,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         1,
         marketing,
         ECONOMY_CONFIG.startingReputation,
+        'xom_chieu',
       ),
       inventory: getStarterInventory(),
       marketPrices: generateMorningMarketPrices(1.0),
@@ -778,6 +838,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ECONOMY_CONFIG.startingCash,
         ECONOMY_CONFIG.startingReputation,
         1,
+        'xom_chieu',
       ),
       gameMinutes: ECONOMY_CONFIG.prepStartMinute,
       displayMinute: ECONOMY_CONFIG.prepStartMinute,
@@ -991,6 +1052,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         furniture: nextFurniture,
         buildRotation: nextRot,
         ...derived,
+        branches: snapshotActiveBranch(state, {
+          furniture: nextFurniture,
+          ambiancePoints: derived.ambiancePoints,
+        }),
       });
     }
   },
@@ -1048,6 +1113,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         movingFurnitureId: null,
         selectedFurnitureId: item.id,
         ...derived,
+        branches: snapshotActiveBranch(state, {
+          furniture: nextFurniture,
+          ambiancePoints: derived.ambiancePoints,
+        }),
         feedback: {
           id: nextFeedbackId++,
           tone: 'success',
@@ -1137,6 +1206,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state.expansionLevel,
         state.marketingEffects,
         state.reputation,
+        state.activeBranchId,
       );
       const { width: w, height: h } = getRotatedDimensions(
         newItem.type,
@@ -1167,6 +1237,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         placingFurnitureId: nextCash >= def.cost ? state.placingFurnitureId : null,
         selectedFurnitureId: nextCash >= def.cost ? null : newItem.id,
         ...derived,
+        branches: snapshotActiveBranch(state, {
+          furniture: nextFurniture,
+          ambiancePoints: derived.ambiancePoints,
+        }),
         specialComboChance: nextSpecialCombo,
         feedback: {
           id: nextFeedbackId++,
@@ -1260,6 +1334,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.expansionLevel,
       state.marketingEffects,
       state.reputation,
+      state.activeBranchId,
     );
     const { width: w, height: h } = getRotatedDimensions(
       item.type,
@@ -1294,6 +1369,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId:
         state.movingFurnitureId === instanceId ? null : state.movingFurnitureId,
       ...derived,
+      branches: snapshotActiveBranch(state, {
+        furniture: nextFurniture,
+        ambiancePoints: derived.ambiancePoints,
+      }),
       specialComboChance: nextSpecialCombo,
       feedback: {
         id: nextFeedbackId++,
@@ -1363,6 +1442,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextTier.level,
       state.marketingEffects,
       state.reputation,
+      state.activeBranchId,
     );
 
     soundEngine.playUpgradeOrSummary();
@@ -1383,10 +1463,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cash: state.cash - nextTier.upgradeCost,
       furniture: nextFurniture,
       ...derived,
+      branches: snapshotActiveBranch(state, {
+        expansionLevel: nextTier.level,
+        gridWidth: nextTier.gridWidth,
+        gridHeight: nextTier.gridHeight,
+        furniture: nextFurniture,
+        ambiancePoints: derived.ambiancePoints,
+      }),
       specialComboChance: nextSpecialCombo,
       dayStats: {
         ...state.dayStats,
-        rentCost: nextTier.dailyRent,
+        rentCost: computeBranchDailyRent(state.activeBranchId, nextTier.level),
       },
       feedback: {
         id: nextFeedbackId++,
@@ -1429,6 +1516,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       grillLevel: nextTier.level,
       cash: state.cash - nextTier.cost,
       ...derived,
+      branches: snapshotActiveBranch(state, { grillLevel: nextTier.level }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -1459,6 +1547,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       warmingTrayLevel: nextTier.level,
       cash: state.cash - nextTier.cost,
+      branches: snapshotActiveBranch(state, { warmingTrayLevel: nextTier.level }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -1485,6 +1574,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       hasDoubleToppingCabinet: true,
       cash: state.cash - DOUBLE_TOPPING_CABINET_UPGRADE.cost,
+      branches: snapshotActiveBranch(state, { hasDoubleToppingCabinet: true }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -1511,6 +1601,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       hasGenerator: true,
       cash: state.cash - BACKUP_GENERATOR_UPGRADE.cost,
+      branches: snapshotActiveBranch(state, { hasGenerator: true }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -1569,6 +1660,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.expansionLevel,
       nextMarketing,
       nextRep,
+      state.activeBranchId,
     );
 
     soundEngine.playUpgradeOrSummary();
@@ -1614,6 +1706,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.expansionLevel,
       nextMarketing,
       state.reputation,
+      state.activeBranchId,
     );
 
     soundEngine.playUpgradeOrSummary();
@@ -1762,6 +1855,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     soundEngine.playUpgradeOrSummary();
     set({
       staff: positioned,
+      branches: snapshotActiveBranch(state, { staff: positioned }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -1776,8 +1870,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const member = state.staff.find((s) => s.id === staffId);
     if (!member) return;
     soundEngine.playPop(340);
+    const nextStaff = state.staff.filter((s) => s.id !== staffId);
     set({
-      staff: state.staff.filter((s) => s.id !== staffId),
+      staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
@@ -1813,12 +1909,178 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       cash: state.cash - cost,
       staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
         message: `Đã nâng cấp ${member.name} lên Cấp ${member.level + 1}!`,
       },
     });
+  },
+
+  // --- Phase 4: Multi-Branch Saigon Chain ---
+
+  unlockBranch: (branchId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' && state.phase !== 'DAY_SUMMARY') return false;
+    const def = BRANCHES[branchId];
+    const currentBranch = state.branches[branchId];
+    if (!def || !currentBranch || currentBranch.unlocked) return false;
+
+    if (state.reputation < def.minReputation) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Cần đạt danh tiếng ≥ ${def.minReputation.toFixed(1)}★ để khai trương chi nhánh ${def.name}.`,
+        },
+      });
+      return false;
+    }
+    if (state.cash < def.unlockCost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ ngân quỹ khai trương ${def.name} (cần ${formatVND(def.unlockCost)}).`,
+        },
+      });
+      return false;
+    }
+
+    const savedBranches = snapshotActiveBranch(state);
+    const nextBranches: Record<BranchId, BranchRuntimeData> = {
+      ...savedBranches,
+      [branchId]: {
+        ...savedBranches[branchId],
+        unlocked: true,
+      },
+    };
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - def.unlockCost,
+      branches: nextBranches,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Khai trương chi nhánh mới: ${def.name} (${def.district})! Bạn có thể chuyển sang đứng bếp hoặc thuê Quản lý.`,
+      },
+    });
+    return true;
+  },
+
+  switchActiveBranch: (branchId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' && state.phase !== 'DAY_SUMMARY') return false;
+    if (branchId === state.activeBranchId) return true;
+    const target = state.branches[branchId];
+    if (!target || !target.unlocked) {
+      soundEngine.playError();
+      return false;
+    }
+
+    const savedBranches = snapshotActiveBranch(state);
+    const targetData = savedBranches[branchId];
+    const derived = deriveShopLayout(
+      targetData.gridWidth,
+      targetData.gridHeight,
+      targetData.furniture,
+      targetData.expansionLevel,
+      targetData.grillLevel,
+    );
+
+    const counter = derived.fixtures.find((f) => f.type === 'counter');
+    const firstGrill = derived.grills[0];
+    const positionedStaff = getStaffHomePositions({
+      staff: targetData.staff,
+      counterPos: counter ? { x: counter.x, y: counter.y } : { x: 1, y: 1 },
+      grillPos: firstGrill ? { x: firstGrill.x, y: firstGrill.y } : { x: 6, y: 1 },
+      pathGrid: derived.pathGrid,
+    });
+    const nextBranches: Record<BranchId, BranchRuntimeData> = {
+      ...savedBranches,
+      [branchId]: {
+        ...targetData,
+        staff: positionedStaff,
+        ambiancePoints: derived.ambiancePoints,
+      },
+    };
+
+    const nextSpecialCombo = recomputeSpecialCombo(
+      derived.shopEffects,
+      targetData.expansionLevel,
+      state.marketingEffects,
+      state.reputation,
+      branchId,
+    );
+    const maxCap = getWarmingTrayCapacity(
+      state.upgrades,
+      targetData.furniture,
+      targetData.warmingTrayLevel,
+    );
+
+    soundEngine.playPop(580);
+    set({
+      activeBranchId: branchId,
+      branches: nextBranches,
+      expansionLevel: targetData.expansionLevel,
+      shopTier: (targetData.expansionLevel - 1) as 0 | 1 | 2 | 3,
+      gridWidth: targetData.gridWidth,
+      gridHeight: targetData.gridHeight,
+      grillLevel: targetData.grillLevel,
+      warmingTrayLevel: targetData.warmingTrayLevel,
+      hasDoubleToppingCabinet: targetData.hasDoubleToppingCabinet,
+      hasGenerator: targetData.hasGenerator,
+      furniture: targetData.furniture,
+      staff: positionedStaff,
+      ...derived,
+      warmingTrayCount: Math.min(maxCap, 1),
+      placingFurnitureId: null,
+      selectedFurnitureId: null,
+      movingFurnitureId: null,
+      specialComboChance: nextSpecialCombo,
+      dayStats: {
+        ...state.dayStats,
+        rentCost: computeBranchDailyRent(branchId, targetData.expansionLevel),
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'info',
+        message: `Đã chuyển sang điều hành chi nhánh ${BRANCHES[branchId].name} (${BRANCHES[branchId].district}).`,
+      },
+    });
+    return true;
+  },
+
+  toggleBranchManager: (branchId) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' && state.phase !== 'DAY_SUMMARY') return false;
+    const savedBranches = snapshotActiveBranch(state);
+    const target = savedBranches[branchId];
+    if (!target || !target.unlocked) return false;
+
+    const nextHasManager = !target.hasManager;
+    soundEngine.playPop(nextHasManager ? 560 : 380);
+    set({
+      branches: {
+        ...savedBranches,
+        [branchId]: {
+          ...target,
+          hasManager: nextHasManager,
+        },
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: nextHasManager ? 'success' : 'info',
+        message: nextHasManager
+          ? `Đã thuê Quản lý cho ${BRANCHES[branchId].name} (${formatVND(BRANCH_MANAGER_SALARY)}/ngày). Chi nhánh sẽ tự chạy nền khi bạn đứng bếp quán khác!`
+          : `Đã ngừng thuê Quản lý tại ${BRANCHES[branchId].name}.`,
+      },
+    });
+    return true;
   },
 
   openShopForBusiness: () => {
@@ -2320,7 +2582,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     // Instant manual delivery when no idle Waiter AI is available
-    const orderPrice = calculateOrderPrice(draft);
+    const branchDef = BRANCHES[state.activeBranchId];
+    const orderPrice =
+      Math.round((calculateOrderPrice(draft) * branchDef.priceMultiplier) / 1000) * 1000;
     const patienceRatio = customer.patience / customer.maxPatience;
     const table = state.tables.find((t) => t.id === customer.tableId);
     const effects = state.shopEffects;
@@ -2428,6 +2692,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.expansionLevel,
       state.marketingEffects,
       nextRep,
+      state.activeBranchId,
     );
 
     set({
@@ -2521,6 +2786,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.expansionLevel,
       nextMarketing,
       state.reputation,
+      state.activeBranchId,
     );
 
     const counter = state.fixtures.find((f) => f.type === 'counter');
@@ -2563,7 +2829,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       spawnTimer: 1.5,
       cameraShake: 0,
       hitstopTimer: 0,
-      dayStats: createInitialDayStats(state.cash, state.reputation, state.expansionLevel),
+      dayStats: createInitialDayStats(
+        state.cash,
+        state.reputation,
+        state.expansionLevel,
+        state.activeBranchId,
+      ),
       feedback: {
         id: nextFeedbackId++,
         tone: nextEvent.tone === 'danger' ? 'warning' : 'info',
@@ -2809,7 +3080,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               const cust = state.customers[custIdx];
               const draft = member.carryingItems;
               const usesPork = draft.includes('suon');
-              const orderPrice = calculateOrderPrice(draft);
+              const branchDef = BRANCHES[state.activeBranchId];
+              const orderPrice =
+                Math.round(
+                  (calculateOrderPrice(draft) * branchDef.priceMultiplier) / 1000,
+                ) * 1000;
               const patienceRatio = cust.patience / cust.maxPatience;
               const table = state.tables.find((t) => t.id === cust.tableId);
 
@@ -2964,7 +3239,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           : 1.0;
       const expansionTraffic = 1 + tierInfo.walkInBonus;
       const marketingTraffic = 1 + mkt.customerBonus;
-      const dineInTraffic = state.dailyEvent.dineInTrafficMultiplier;
+      const branchDef = BRANCHES[state.activeBranchId];
+      const dineInTraffic =
+        state.dailyEvent.dineInTrafficMultiplier * branchDef.trafficMultiplier;
 
       // 3a. Dine-in customers
       state.spawnTimer -= dt;
@@ -3048,7 +3325,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       // 3b. Shipper Công Nghệ (does not consume dining tables!)
-      state.shipperSpawnTimer -= dt * state.dailyEvent.shipperTrafficMultiplier;
+      state.shipperSpawnTimer -=
+        dt *
+        state.dailyEvent.shipperTrafficMultiplier *
+        branchDef.shipperMultiplier;
       if (state.shipperSpawnTimer <= 0) {
         const activeShippers = state.customers.filter(
           (c) => c.isTakeout && c.status !== 'leaving',
@@ -3314,9 +3594,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     // 5. Check End of Day (21:00 and all customers gone)
     if (state.gameMinutes >= ECONOMY_CONFIG.dayEndMinute && state.customers.length === 0) {
-      const rentCost = getExpansionTier(state.expansionLevel).dailyRent;
+      const rentCost = computeBranchDailyRent(
+        state.activeBranchId,
+        state.expansionLevel,
+      );
       const staffSalaryCost = computeTotalDailyPayroll(state.staff);
-      const cashAfterExpenses = state.cash + cashDelta - rentCost - staffSalaryCost;
+      const updatedBranches = snapshotActiveBranch(state);
+
+      const branchReports: BackgroundBranchReport[] = BRANCH_LIST.filter(
+        (b) => b.id !== state.activeBranchId && updatedBranches[b.id].unlocked,
+      ).map((b) =>
+        computeBackgroundBranchReport({
+          branch: updatedBranches[b.id],
+          reputation: nextReputation,
+          marketingEffects: state.marketingEffects,
+          dailyEvent: state.dailyEvent,
+        }),
+      );
+
+      const backgroundNetDelta = branchReports.reduce(
+        (sum, r) => sum + r.netProfit,
+        0,
+      );
+      const cashAfterExpenses =
+        state.cash + cashDelta - rentCost - staffSalaryCost + backgroundNetDelta;
       const { nextInventory: spoiledInv, spoiledUnits } = applyEndOfDaySpoilage(
         nextInventory,
       );
@@ -3324,12 +3625,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextDayStats.rentCost = rentCost;
       nextDayStats.staffSalaryCost = staffSalaryCost;
       nextDayStats.spoiledUnits = spoiledUnits;
+      nextDayStats.branchReports = branchReports;
 
       soundEngine.playUpgradeOrSummary();
       set({
         phase: 'DAY_SUMMARY',
         cash: cashAfterExpenses,
         reputation: nextReputation,
+        branches: updatedBranches,
         inventory: spoiledInv,
         warmingTrayCount: nextTrayCount,
         displayMinute: ECONOMY_CONFIG.dayEndMinute,

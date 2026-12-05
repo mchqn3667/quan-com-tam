@@ -1,4 +1,5 @@
 import { Building2, Check, Flame, ShieldAlert, Sparkles, X, Zap } from 'lucide-react';
+import { computeBranchDailyRent } from '../data/branches';
 import {
   BACKUP_GENERATOR_UPGRADE,
   DOUBLE_TOPPING_CABINET_UPGRADE,
@@ -14,6 +15,7 @@ interface ExpansionModalProps {
 }
 
 export function ExpansionModal({ onClose }: ExpansionModalProps) {
+  const activeBranchId = useGameStore((s) => s.activeBranchId);
   const cash = useGameStore((s) => s.cash);
   const expansionLevel = useGameStore((s) => s.expansionLevel);
   const grillLevel = useGameStore((s) => s.grillLevel);
@@ -101,7 +103,7 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                           <span>{tier.maxStaff} nhân viên</span>
                           <span>·</span>
                           <span className="text-[#B45309]">
-                            Thuê {formatVND(tier.dailyRent)}/ngày
+                            Thuê {formatVND(computeBranchDailyRent(activeBranchId, tier.level))}/ngày
                           </span>
                         </div>
                       </div>

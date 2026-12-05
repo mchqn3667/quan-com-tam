@@ -1,3 +1,4 @@
+import { BRANCHES, FloorTheme } from '../data/branches';
 import {
   FURNITURE_CATALOG,
   FurnitureRotation,
@@ -25,11 +26,12 @@ export interface BuildHoverState {
 
 let cachedTileCanvas: HTMLCanvasElement | null = null;
 let cachedTileSize = 0;
+let cachedFloorTheme: FloorTheme | null = null;
 
-/** Pre-renders a crisp vintage Saigon patterned cement tile (gạch bông) for 60fps blitting */
-function getGachBongTile(tileSize: number): HTMLCanvasElement {
+/** Pre-renders a crisp branch floor tile for 60fps blitting across all 4 Saigon branch themes */
+function getFloorTilePattern(tileSize: number, theme: FloorTheme): HTMLCanvasElement {
   const rounded = Math.max(32, Math.round(tileSize));
-  if (cachedTileCanvas && cachedTileSize === rounded) {
+  if (cachedTileCanvas && cachedTileSize === rounded && cachedFloorTheme === theme) {
     return cachedTileCanvas;
   }
 
@@ -42,47 +44,123 @@ function getGachBongTile(tileSize: number): HTMLCanvasElement {
   const s = rounded;
   const half = s / 2;
 
-  ctx.fillStyle = '#EFE6D5';
-  ctx.fillRect(0, 0, s, s);
+  if (theme === 'ceramic_modern') {
+    // Đường Nguyễn Trãi: Nền gạch men sáng hiện đại
+    ctx.fillStyle = '#F5F7FA';
+    ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = Math.max(1, s * 0.03);
+    ctx.strokeRect(0.5, 0.5, s - 1, s - 1);
 
-  ctx.strokeStyle = '#D7C9B1';
-  ctx.lineWidth = Math.max(1, s * 0.025);
-  ctx.strokeRect(0.5, 0.5, s - 1, s - 1);
-
-  ctx.strokeStyle = 'rgba(37, 100, 90, 0.16)';
-  ctx.lineWidth = Math.max(1, s * 0.02);
-  ctx.strokeRect(s * 0.08, s * 0.08, s * 0.84, s * 0.84);
-
-  ctx.fillStyle = 'rgba(204, 134, 48, 0.24)';
-  const corners = [
-    [0, 0],
-    [s, 0],
-    [s, s],
-    [0, s],
-  ];
-  for (const [cx, cy] of corners) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
     ctx.beginPath();
-    ctx.arc(cx, cy, s * 0.22, 0, Math.PI * 2);
+    ctx.moveTo(s * 0.14, s * 0.14);
+    ctx.lineTo(s * 0.44, s * 0.14);
+    ctx.lineTo(s * 0.14, s * 0.44);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
+    ctx.beginPath();
+    ctx.arc(half, half, s * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme === 'granite_gold') {
+    // Đường Phan Xích Long: Nền đá granite vàng ấm
+    ctx.fillStyle = '#EAD7B7';
+    ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = '#C4A574';
+    ctx.lineWidth = Math.max(1, s * 0.025);
+    ctx.strokeRect(0.5, 0.5, s - 1, s - 1);
+
+    // Granite mineral speckles
+    const specks = [
+      [0.2, 0.25, '#B45309'],
+      [0.72, 0.22, '#78350F'],
+      [0.35, 0.65, '#FFFBEB'],
+      [0.8, 0.72, '#92400E'],
+      [0.52, 0.44, '#D97706'],
+      [0.18, 0.8, '#92400E'],
+    ] as const;
+    for (const [px, py, col] of specks) {
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(s * px, s * py, Math.max(1.2, s * 0.038), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.15)';
+    ctx.strokeRect(s * 0.1, s * 0.1, s * 0.8, s * 0.8);
+  } else if (theme === 'wood_luxury') {
+    // Đại Lộ Lê Lợi / Thảo Điền: Nền gỗ sang trọng
+    ctx.fillStyle = '#B8895A';
+    ctx.fillRect(0, 0, s, s);
+
+    // 3 horizontal hardwood planks per tile with alternating warm walnut tones
+    const plankH = s / 3;
+    const plankColors = ['#BA8B5B', '#AE7D4E', '#C39464'];
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = plankColors[i];
+      ctx.fillRect(0, i * plankH, s, plankH);
+      ctx.strokeStyle = '#7C512D';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, i * plankH);
+      ctx.lineTo(s, i * plankH);
+      ctx.stroke();
+
+      // Subtle wood grain line
+      ctx.strokeStyle = 'rgba(92, 56, 28, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(s * 0.12, i * plankH + plankH * 0.5);
+      ctx.lineTo(s * 0.88, i * plankH + plankH * 0.55);
+      ctx.stroke();
+    }
+  } else {
+    // Hẻm Xóm Chiếu: Nền gạch bông Sài Gòn cũ ấm cúng
+    ctx.fillStyle = '#EFE6D5';
+    ctx.fillRect(0, 0, s, s);
+
+    ctx.strokeStyle = '#D7C9B1';
+    ctx.lineWidth = Math.max(1, s * 0.025);
+    ctx.strokeRect(0.5, 0.5, s - 1, s - 1);
+
+    ctx.strokeStyle = 'rgba(37, 100, 90, 0.16)';
+    ctx.lineWidth = Math.max(1, s * 0.02);
+    ctx.strokeRect(s * 0.08, s * 0.08, s * 0.84, s * 0.84);
+
+    ctx.fillStyle = 'rgba(204, 134, 48, 0.24)';
+    const corners = [
+      [0, 0],
+      [s, 0],
+      [s, s],
+      [0, s],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(31, 94, 85, 0.24)';
+    ctx.beginPath();
+    ctx.moveTo(half, s * 0.16);
+    ctx.quadraticCurveTo(half + s * 0.07, half - s * 0.07, s * 0.84, half);
+    ctx.quadraticCurveTo(half + s * 0.07, half + s * 0.07, half, s * 0.84);
+    ctx.quadraticCurveTo(half - s * 0.07, half + s * 0.07, s * 0.16, half);
+    ctx.quadraticCurveTo(half - s * 0.07, half - s * 0.07, half, s * 0.16);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#C98A3A';
+    ctx.beginPath();
+    ctx.arc(half, half, s * 0.065, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle = 'rgba(31, 94, 85, 0.24)';
-  ctx.beginPath();
-  ctx.moveTo(half, s * 0.16);
-  ctx.quadraticCurveTo(half + s * 0.07, half - s * 0.07, s * 0.84, half);
-  ctx.quadraticCurveTo(half + s * 0.07, half + s * 0.07, half, s * 0.84);
-  ctx.quadraticCurveTo(half - s * 0.07, half + s * 0.07, s * 0.16, half);
-  ctx.quadraticCurveTo(half - s * 0.07, half - s * 0.07, half, s * 0.16);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#C98A3A';
-  ctx.beginPath();
-  ctx.arc(half, half, s * 0.065, 0, Math.PI * 2);
-  ctx.fill();
-
   cachedTileCanvas = off;
   cachedTileSize = rounded;
+  cachedFloorTheme = theme;
   return off;
 }
 
@@ -210,8 +288,9 @@ export function renderShopCanvas(
   }
   ctx.translate(offsetX + shakeX, offsetY + shakeY);
 
-  // 1. Floor (gạch bông Sài Gòn)
-  const tileImg = getGachBongTile(tile);
+  // 1. Floor (themed per active Saigon branch)
+  const branchDef = BRANCHES[state.activeBranchId];
+  const tileImg = getFloorTilePattern(tile, branchDef.floorTheme);
   for (let gx = 0; gx < cols; gx++) {
     for (let gy = 1; gy < rows; gy++) {
       ctx.drawImage(tileImg, gx * tile, gy * tile, tile, tile);
@@ -442,10 +521,10 @@ function drawBackWall(
   ctx.stroke();
 
   ctx.fillStyle = '#FDF2D6';
-  ctx.font = `700 ${Math.round(tile * 0.27)}px "Playfair Display", Georgia, serif`;
+  ctx.font = `700 ${Math.round(tile * 0.23)}px "Playfair Display", Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CƠM TẤM SÀI GÒN', wallW / 2, signY + signH / 2 + 1);
+  ctx.fillText(BRANCHES[state.activeBranchId].signboardTitle, wallW / 2, signY + signH / 2 + 1);
 
   // Dynamic Edison bulbs spaced neatly outside signboard and windows
   const isEvening = state.gameMinutes >= 17 * 60 + 30;

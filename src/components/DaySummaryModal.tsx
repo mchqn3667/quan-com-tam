@@ -1,22 +1,33 @@
-import { ArrowRight, Check, Lock, Sparkles, Star } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Check, Lock, MapPin, Sparkles, Star } from 'lucide-react';
+import { BRANCHES } from '../data/branches';
 import { SHOP_UPGRADES, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { ChainModal } from './ChainModal';
 
 export function DaySummaryModal() {
+  const [chainOpen, setChainOpen] = useState(false);
   const day = useGameStore((s) => s.day);
   const cash = useGameStore((s) => s.cash);
   const reputation = useGameStore((s) => s.reputation);
+  const activeBranchId = useGameStore((s) => s.activeBranchId);
   const dayStats = useGameStore((s) => s.dayStats);
   const upgrades = useGameStore((s) => s.upgrades);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const startNextDay = useGameStore((s) => s.startNextDay);
 
+  const activeBranch = BRANCHES[activeBranchId];
   const netProfit =
     dayStats.revenue +
     dayStats.tips -
     dayStats.ingredientCost -
     dayStats.rentCost -
     dayStats.staffSalaryCost;
+  const backgroundNetProfit = dayStats.branchReports.reduce(
+    (sum, r) => sum + r.netProfit,
+    0,
+  );
+  const chainNetProfit = netProfit + backgroundNetProfit;
   const repDelta = Number((reputation - dayStats.startReputation).toFixed(2));
   const isBankrupt = cash < 0;
 
@@ -70,7 +81,9 @@ export function DaySummaryModal() {
         <div className="grid flex-1 gap-6 overflow-y-auto p-6 md:grid-cols-12">
           {/* Left Column: Financial & Customer Ledger */}
           <div className="space-y-4 md:col-span-5">
-            <h3 className="text-sm font-bold text-[#231C16]">Sổ thu chi trong ngày</h3>
+            <h3 className="text-sm font-bold text-[#231C16]">
+              Chi nhánh đứng bếp: {activeBranch.name}
+            </h3>
 
             <dl className="divide-y divide-[#E4DCCD] rounded-xl border border-[#D6CCB9] bg-white px-4 py-1 text-sm">
               <div className="flex items-center justify-between py-2.5">
@@ -149,6 +162,61 @@ export function DaySummaryModal() {
                 </div>
               </div>
             </div>
+
+            {dayStats.branchReports.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-[#D6CCB9] bg-white p-3.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#1F5E55]">
+                    Báo cáo Các Chi Nhánh Khác
+                  </h4>
+                  <span
+                    className={`font-mono-num text-xs font-bold ${
+                      chainNetProfit >= 0 ? 'text-[#1F7A5A]' : 'text-[#DC2626]'
+                    }`}
+                  >
+                    Chuỗi: {chainNetProfit >= 0 ? `+${formatVND(chainNetProfit)}` : formatVND(chainNetProfit)}
+                  </span>
+                </div>
+
+                <div className="divide-y divide-[#EAE3D5] text-xs">
+                  {dayStats.branchReports.map((rep) => {
+                    const totalOpCost =
+                      rep.ingredientCost +
+                      rep.rentCost +
+                      rep.staffSalaryCost +
+                      rep.managerSalaryCost;
+                    const totalInflow = rep.revenue + rep.tips;
+
+                    return (
+                      <div key={rep.branchId} className="py-2 first:pt-1 last:pb-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#231C16]">
+                            {rep.branchName}
+                          </span>
+                          <span
+                            className={`font-mono-num font-bold ${
+                              rep.netProfit >= 0 ? 'text-[#1F7A5A]' : 'text-[#DC2626]'
+                            }`}
+                          >
+                            {rep.netProfit >= 0
+                              ? `+${formatVND(rep.netProfit)}`
+                              : formatVND(rep.netProfit)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap justify-between gap-x-2 text-[11px] text-[#65594C]">
+                          <span>
+                            {rep.hasManager
+                              ? `${rep.servedCount} suất · Thu ${formatVND(totalInflow)}`
+                              : 'Chưa thuê Quản lý (Nghỉ bán)'}
+                          </span>
+                          <span>Chi phí: -{formatVND(totalOpCost)}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {isBankrupt && (
               <p className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-semibold text-[#991B1B]">
@@ -243,10 +311,16 @@ export function DaySummaryModal() {
         </div>
 
         {/* Footer CTA */}
-        <div className="flex items-center justify-between gap-4 border-t border-[#D6CCB9] bg-[#EFE9DC] px-6 py-4">
-          <p className="text-xs text-[#65594C]">
-            Mẹo: Nâng cấp quán sớm sẽ giúp bạn xoay sở nhẹ nhàng hơn ở giờ cao điểm 07:00 và 11:30.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D6CCB9] bg-[#EFE9DC] px-6 py-4">
+          <button
+            type="button"
+            onClick={() => setChainOpen(true)}
+            className="inline-flex h-11 items-center gap-2 rounded-xl border border-[#1F5E55] bg-white px-4 text-sm font-bold text-[#1F5E55] transition-colors hover:bg-[#ECFDF5] whitespace-nowrap shrink-0"
+          >
+            <MapPin className="h-4 w-4" aria-hidden="true" />
+            <span>Bản đồ Chuỗi</span>
+          </button>
+
           <button
             type="button"
             onClick={startNextDay}
@@ -257,6 +331,8 @@ export function DaySummaryModal() {
           </button>
         </div>
       </div>
+
+      {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
     </div>
   );
 }

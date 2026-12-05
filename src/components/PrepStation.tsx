@@ -1,4 +1,5 @@
 import { Check, RotateCcw, Send, Sparkles, Zap } from 'lucide-react';
+import { BRANCHES } from '../data/branches';
 import {
   EXTRA_ITEM_IDS,
   MAIN_ITEM_IDS,
@@ -12,6 +13,7 @@ import { useGameStore } from '../store/useGameStore';
 import { PlatePreviewSvg } from './PlatePreviewSvg';
 
 export function PrepStation() {
+  const activeBranchId = useGameStore((s) => s.activeBranchId);
   const customers = useGameStore((s) => s.customers);
   const tables = useGameStore((s) => s.tables);
   const selectedCustomerId = useGameStore((s) => s.selectedCustomerId);
@@ -46,7 +48,14 @@ export function PrepStation() {
     return inventory.canh_rau;
   };
 
-  const orderPrice = selectedCustomer ? calculateOrderPrice(selectedCustomer.orderItems) : 0;
+  const activeBranch = BRANCHES[activeBranchId];
+  const orderPrice = selectedCustomer
+    ? Math.round(
+        (calculateOrderPrice(selectedCustomer.orderItems) *
+          activeBranch.priceMultiplier) /
+          1000,
+      ) * 1000
+    : 0;
   const orderCost = selectedCustomer ? calculateTotalPlateCost(selectedCustomer.orderItems) : 0;
 
   const renderToggleButton = (itemId: MenuItemId) => {
