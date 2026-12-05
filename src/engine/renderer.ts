@@ -1,9 +1,25 @@
-import { ECONOMY_CONFIG, MENU_ITEMS, MenuItemId } from '../data/menu';
+import {
+  FURNITURE_CATALOG,
+  FurnitureRotation,
+  PlacedFurnitureItem,
+  PlacedItemType,
+  getRotatedDimensions,
+  getTableGeometry,
+  isWallProtectedCell,
+} from '../data/furniture';
+import { ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
+import { canPlaceFurnitureAt } from './pathfinding';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
 
 export interface HoverTarget {
   kind: 'customer' | 'grill' | 'trash' | null;
   id: string | null;
+}
+
+export interface BuildHoverState {
+  gx: number;
+  gy: number;
+  hoveredItemId: string | null;
 }
 
 let cachedTileCanvas: HTMLCanvasElement | null = null;
@@ -25,21 +41,17 @@ function getGachBongTile(tileSize: number): HTMLCanvasElement {
   const s = rounded;
   const half = s / 2;
 
-  // Warm ivory cement base
   ctx.fillStyle = '#EFE6D5';
   ctx.fillRect(0, 0, s, s);
 
-  // Subtle tile grout border
   ctx.strokeStyle = '#D7C9B1';
   ctx.lineWidth = Math.max(1, s * 0.025);
   ctx.strokeRect(0.5, 0.5, s - 1, s - 1);
 
-  // Inner antique frame
   ctx.strokeStyle = 'rgba(37, 100, 90, 0.16)';
   ctx.lineWidth = Math.max(1, s * 0.02);
   ctx.strokeRect(s * 0.08, s * 0.08, s * 0.84, s * 0.84);
 
-  // Corner quarter-petals (ochre gold)
   ctx.fillStyle = 'rgba(204, 134, 48, 0.24)';
   const corners = [
     [0, 0],
@@ -53,7 +65,6 @@ function getGachBongTile(tileSize: number): HTMLCanvasElement {
     ctx.fill();
   }
 
-  // Center Saigon jade 4-point star diamond motif
   ctx.fillStyle = 'rgba(31, 94, 85, 0.24)';
   ctx.beginPath();
   ctx.moveTo(half, s * 0.16);
@@ -64,7 +75,6 @@ function getGachBongTile(tileSize: number): HTMLCanvasElement {
   ctx.closePath();
   ctx.fill();
 
-  // Center warm dot
   ctx.fillStyle = '#C98A3A';
   ctx.beginPath();
   ctx.arc(half, half, s * 0.065, 0, Math.PI * 2);
@@ -83,7 +93,7 @@ function drawRoundedRect(
   h: number,
   r: number,
 ) {
-  const radius = Math.min(r, w / 2, h / 2);
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + w - radius, y);
@@ -97,13 +107,37 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-/** Hit-test grid coordinates against seated customers, grills, and trash */
+/** Hit-test grid coordinates against placed furniture in Build Mode */
+export function hitTestFurniture(
+  state: GameStoreState,
+  gridX: number,
+  gridY: number,
+): PlacedFurnitureItem | null {
+  for (let i = state.furniture.length - 1; i >= 0; i--) {
+    const item = state.furniture[i];
+    const { width, height } = getRotatedDimensions(
+      item.type,
+      item.rotation,
+      item.isMainCounter,
+    );
+    if (
+      gridX >= item.x &&
+      gridX <= item.x + width &&
+      gridY >= item.y &&
+      gridY <= item.y + height
+    ) {
+      return item;
+    }
+  }
+  return null;
+}
+
+/** Hit-test grid coordinates against seated customers, grills, and trash during PLAYING */
 export function hitTestShop(
   state: GameStoreState,
   gridX: number,
   gridY: number,
 ): HoverTarget {
-  // 1. Seated customers (clicking either the customer or their table selects them)
   for (const c of state.customers) {
     if (c.status !== 'seated') continue;
     const dist = Math.hypot(gridX - c.x, gridY - c.y);
@@ -115,30 +149,33 @@ export function hitTestShop(
       table &&
       gridX >= table.x - 0.15 &&
       gridX <= table.x + table.width + 0.15 &&
-      gridY >= table.y - 0.55 &&
-      gridY <= table.y + table.height + 0.45
+      gridY >= table.y - 0.35 &&
+      gridY <= table.y + table.height + 0.35
     ) {
       return { kind: 'customer', id: c.id };
     }
   }
 
-  // 2. Dynamic grills array
   for (const g of state.grills) {
-    if (gridX >= g.x && gridX <= g.x + 1 && gridY >= g.y && gridY <= g.y + 1.35) {
+    const hasSlotBelow = state.grills.some(
+      (other) => other.id !== g.id && other.x === g.x && other.y === g.y + 1,
+    );
+    const maxY = hasSlotBelow ? g.y + 1.0 : g.y + 1.28;
+    if (gridX >= g.x && gridX <= g.x + 1 && gridY >= g.y && gridY <= maxY) {
       return { kind: 'grill', id: g.id };
     }
   }
 
-  // 3. Trash bin fixture
-  const trash = state.fixtures.find((f) => f.type === 'trash');
-  if (
-    trash &&
-    gridX >= trash.x - 0.1 &&
-    gridX <= trash.x + trash.width + 0.1 &&
-    gridY >= trash.y - 0.1 &&
-    gridY <= trash.y + trash.height + 0.2
-  ) {
-    return { kind: 'trash', id: trash.id };
+  for (const trash of state.fixtures) {
+    if (trash.type !== 'trash') continue;
+    if (
+      gridX >= trash.x - 0.1 &&
+      gridX <= trash.x + trash.width + 0.1 &&
+      gridY >= trash.y - 0.1 &&
+      gridY <= trash.y + trash.height + 0.2
+    ) {
+      return { kind: 'trash', id: trash.id };
+    }
   }
 
   return { kind: null, id: null };
@@ -151,6 +188,7 @@ export function renderShopCanvas(
   height: number,
   state: GameStoreState,
   hover: HoverTarget,
+  buildHover: BuildHoverState = { gx: -1, gy: -1, hoveredItemId: null },
 ) {
   const cols = state.gridWidth;
   const rows = state.gridHeight;
@@ -163,7 +201,6 @@ export function renderShopCanvas(
   ctx.save();
   ctx.clearRect(0, 0, width, height);
 
-  // Subtle camera shake on burn or wrong dish
   let shakeX = 0;
   let shakeY = 0;
   if (state.cameraShake > 0.1) {
@@ -180,42 +217,57 @@ export function renderShopCanvas(
     }
   }
 
-  // Subtle wood floor trim on left/right/bottom walls
   ctx.fillStyle = '#3B2D23';
   ctx.fillRect(0, tile, tile * 0.12, tile * (rows - 1));
   ctx.fillRect(cols * tile - tile * 0.12, tile, tile * 0.12, tile * (rows - 1));
   ctx.fillRect(0, rows * tile - tile * 0.14, cols * tile, tile * 0.14);
 
-  // 2. Back wall (y = 0 row) with Saigon vintage woodwork & signboard
+  // 2. Back wall (y = 0 row)
   drawBackWall(ctx, cols, tile, state);
 
-  // 3. Fixtures from dynamic array (counter, door, trash)
-  for (const fixture of state.fixtures) {
-    if (fixture.type === 'counter') {
-      drawGlassCounter(ctx, fixture.x * tile, fixture.y * tile, fixture.width * tile, fixture.height * tile, tile, state);
-    } else if (fixture.type === 'trash') {
-      const hasBurnt = state.grills.some((g) => g.status === 'burnt');
-      const isHovered = hover.kind === 'trash' && hover.id === fixture.id;
-      drawTrashBin(ctx, fixture.x * tile, fixture.y * tile, tile, hasBurnt, isHovered);
-    } else if (fixture.type === 'door') {
-      drawEntranceDoor(ctx, fixture.x * tile, fixture.y * tile, fixture.width * tile, fixture.height * tile, tile);
-    }
+  // 2b. Build Mode faint grid & seat markers
+  const isBuildOverlay = state.phase === 'MORNING_PREP' && state.buildMode;
+  if (isBuildOverlay) {
+    drawBuildModeGrid(ctx, cols, rows, tile, state);
   }
 
-  // 4. Charcoal Grill Station (drawn dynamically from state.grills[])
-  drawCharcoalGrillStation(ctx, state, tile, hover);
+  // 3. Wall-mounted items (y === 0)
+  for (const item of state.furniture) {
+    if (item.y !== 0) continue;
+    drawPlacedItemByType(ctx, item, tile, state, hover, isBuildOverlay);
+  }
 
-  // 5. Stainless Steel Tables (drawn dynamically from state.tables[])
-  for (const table of state.tables) {
+  // 4. Floor items (non-table fixtures, grills, amenities, decor)
+  const tableById = new Map(state.tables.map((t) => [t.id, t]));
+  for (const item of state.furniture) {
+    if (item.y === 0) continue;
+    if (item.type === 'table_inox' || item.type === 'table_vintage') continue;
+    if (state.movingFurnitureId === item.id) continue; // Hide original while moving ghost
+    drawPlacedItemByType(ctx, item, tile, state, hover, isBuildOverlay);
+  }
+
+  // 5. Tables (drawn from state.tables & furniture)
+  for (const item of state.furniture) {
+    if (item.type !== 'table_inox' && item.type !== 'table_vintage') continue;
+    if (state.movingFurnitureId === item.id) continue;
+    const table = tableById.get(item.id);
+    if (!table) continue;
     const seatedCust = state.customers.find(
       (c) => c.tableId === table.id && (c.status === 'seated' || c.status === 'eating'),
     );
     const isSelected = Boolean(seatedCust && seatedCust.id === state.selectedCustomerId);
-    const isHovered = Boolean(seatedCust && hover.kind === 'customer' && hover.id === seatedCust.id);
-    drawStainlessTable(ctx, table, tile, state, seatedCust || null, isSelected, isHovered);
+    const isHovered = Boolean(
+      seatedCust && hover.kind === 'customer' && hover.id === seatedCust.id,
+    );
+    drawTableItem(ctx, table, tile, state, seatedCust || null, isSelected, isHovered);
   }
 
-  // 6. Customers (sorted by Y for clean 2D overlap depth)
+  // 6. Build Mode selection & blocked-target highlights
+  if (isBuildOverlay) {
+    drawBuildSelectionAndWarnings(ctx, tile, state, buildHover);
+  }
+
+  // 7. Customers (sorted by Y for clean 2D overlap depth)
   const sortedCustomers = [...state.customers].sort((a, b) => a.y - b.y);
   for (const c of sortedCustomers) {
     const isSelected = c.id === state.selectedCustomerId;
@@ -223,7 +275,7 @@ export function renderShopCanvas(
     drawCustomer(ctx, c, tile, state, isSelected, isHovered);
   }
 
-  // 7. Order speech bubbles & patience bars (drawn on top of characters so never occluded)
+  // 8. Order speech bubbles & patience bars
   for (const c of sortedCustomers) {
     if (c.status === 'seated') {
       const isSelected = c.id === state.selectedCustomerId;
@@ -231,7 +283,7 @@ export function renderShopCanvas(
     }
   }
 
-  // 8. Particles (smoke, ember sparks, celebration stars, ash)
+  // 9. Particles
   for (const p of state.particles) {
     const progress = p.life / p.maxLife;
     const alpha = Math.max(0, p.alpha * (1 - progress));
@@ -263,7 +315,7 @@ export function renderShopCanvas(
     ctx.restore();
   }
 
-  // 9. Floating Feedback Texts (+52.000đ, Tip x1.2!, Vàng thơm!)
+  // 10. Floating Feedback Texts
   for (const ft of state.floatingTexts) {
     const t = ft.life / ft.maxLife;
     const alpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
@@ -292,8 +344,13 @@ export function renderShopCanvas(
     ctx.restore();
   }
 
-  // 10. Subtle Time-of-Day Daylight / Evening Warmth Atmosphere
-  drawDaylightTint(ctx, cols * tile, rows * tile, state.gameMinutes);
+  // 11. Build Mode Ghost Preview (drawn on top so green/red silhouette is unmistakable)
+  if (isBuildOverlay) {
+    drawBuildGhostPreview(ctx, tile, state, buildHover);
+  }
+
+  // 12. Time-of-Day Daylight / Evening Warmth Atmosphere
+  drawDaylightTint(ctx, cols * tile, rows * tile, state.gameMinutes, state.phase === 'MORNING_PREP');
 
   ctx.restore();
 }
@@ -307,18 +364,15 @@ function drawBackWall(
   const wallH = tile * 0.98;
   const wallW = cols * tile;
 
-  // Warm Saigon cream plaster wall
   const grad = ctx.createLinearGradient(0, 0, 0, wallH);
   grad.addColorStop(0, '#D9C8A9');
   grad.addColorStop(1, '#CBB591');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, wallW, wallH);
 
-  // Dark teak wooden wainscot strip at base of wall
   ctx.fillStyle = '#533B2C';
   ctx.fillRect(0, wallH - tile * 0.14, wallW, tile * 0.16);
 
-  // Soft cast shadow onto floor
   const shadowGrad = ctx.createLinearGradient(0, wallH, 0, wallH + tile * 0.35);
   shadowGrad.addColorStop(0, 'rgba(35, 24, 16, 0.22)');
   shadowGrad.addColorStop(1, 'rgba(35, 24, 16, 0)');
@@ -326,11 +380,11 @@ function drawBackWall(
   ctx.fillRect(0, wallH, wallW, tile * 0.35);
 
   // Vintage green Saigon louver windows on left & right wall edges
-  const winPositions = [0.35, cols - 1.35];
+  const winPositions = [0.15, cols - 1.05];
   for (const wx of winPositions) {
     const x = wx * tile;
     const y = tile * 0.14;
-    const w = tile * 0.95;
+    const w = tile * 0.85;
     const h = tile * 0.65;
     drawRoundedRect(ctx, x, y, w, h, 4);
     ctx.fillStyle = '#24584E';
@@ -351,7 +405,7 @@ function drawBackWall(
   }
 
   // Center vintage Saigon wooden signboard
-  const signW = tile * 4.4;
+  const signW = tile * 3.8;
   const signH = tile * 0.62;
   const signX = (wallW - signW) / 2;
   const signY = tile * 0.16;
@@ -364,15 +418,21 @@ function drawBackWall(
   ctx.stroke();
 
   ctx.fillStyle = '#FDF2D6';
-  ctx.font = `700 ${Math.round(tile * 0.29)}px "Playfair Display", Georgia, serif`;
+  ctx.font = `700 ${Math.round(tile * 0.27)}px "Playfair Display", Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('CƠM TẤM SÀI GÒN', wallW / 2, signY + signH / 2 + 1);
 
-  // Warm glowing hanging Edison bulbs
-  const bulbXs = [2.2, 5.2, 8.2, 10.2];
+  // Dynamic Edison bulbs spaced neatly outside signboard and windows
   const isEvening = state.gameMinutes >= 17 * 60 + 30;
   const hasLampUpgrade = state.upgrades.includes('golden_cabinet');
+  const signLeft = cols / 2 - 2.1;
+  const signRight = cols / 2 + 2.1;
+  const bulbXs: number[] = [];
+  for (let x = 2.0; x <= cols - 2.0; x += 2.5) {
+    if (x > signLeft && x < signRight) continue;
+    bulbXs.push(x);
+  }
   for (const bx of bulbXs) {
     const px = bx * tile;
     const py = tile * 0.22;
@@ -392,6 +452,363 @@ function drawBackWall(
   }
 }
 
+function drawBuildModeGrid(
+  ctx: CanvasRenderingContext2D,
+  cols: number,
+  rows: number,
+  tile: number,
+  state: GameStoreState,
+) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(35, 28, 22, 0.14)';
+  ctx.lineWidth = 1;
+
+  for (let gx = 0; gx <= cols; gx++) {
+    ctx.beginPath();
+    ctx.moveTo(gx * tile, tile);
+    ctx.lineTo(gx * tile, rows * tile);
+    ctx.stroke();
+  }
+  for (let gy = 1; gy <= rows; gy++) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy * tile);
+    ctx.lineTo(cols * tile, gy * tile);
+    ctx.stroke();
+  }
+
+  // Highlight wall-mountable slots when holding a wallAllowed item
+  const activeType = state.placingFurnitureId
+    ? state.placingFurnitureId
+    : state.movingFurnitureId
+      ? state.furniture.find((f) => f.id === state.movingFurnitureId)?.type ?? null
+      : null;
+
+  if (activeType && activeType !== 'door' && FURNITURE_CATALOG[activeType].wallAllowed) {
+    for (let x = 0; x < cols; x++) {
+      if (isWallProtectedCell(cols, x, 0)) continue;
+      ctx.fillStyle = 'rgba(212, 132, 26, 0.16)';
+      ctx.fillRect(x * tile + 2, 2, tile - 4, tile - 4);
+      ctx.strokeStyle = 'rgba(212, 132, 26, 0.45)';
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect(x * tile + 2, 2, tile - 4, tile - 4);
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Show gentle seat tile markers for all tables so player avoids blocking seats
+  for (const t of state.tables) {
+    if (state.movingFurnitureId === t.id) continue;
+    const st = t.seatTile ?? { x: Math.floor(t.seatX), y: Math.floor(t.seatY) };
+    if (st.x >= 0 && st.x < cols && st.y >= 1 && st.y < rows) {
+      ctx.fillStyle = 'rgba(31, 94, 85, 0.12)';
+      ctx.fillRect(st.x * tile + 4, st.y * tile + 4, tile - 8, tile - 8);
+      ctx.strokeStyle = 'rgba(31, 94, 85, 0.4)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect(st.x * tile + 4, st.y * tile + 4, tile - 8, tile - 8);
+      ctx.setLineDash([]);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawBuildSelectionAndWarnings(
+  ctx: CanvasRenderingContext2D,
+  tile: number,
+  state: GameStoreState,
+  buildHover: BuildHoverState,
+) {
+  ctx.save();
+
+  // Blocked targets warning rings from BFS validateLayout
+  if (!state.layoutValidation.valid && state.layoutValidation.blockedTargets.length > 0) {
+    const pulse = 0.55 + 0.45 * Math.sin(state.ambientTime * 7);
+    for (const targetId of state.layoutValidation.blockedTargets) {
+      const item = state.furniture.find((f) => f.id === targetId);
+      if (!item) continue;
+      const { width: w, height: h } = getRotatedDimensions(
+        item.type,
+        item.rotation,
+        item.isMainCounter,
+      );
+      drawRoundedRect(
+        ctx,
+        item.x * tile - 3,
+        item.y * tile - 3,
+        w * tile + 6,
+        h * tile + 6,
+        8,
+      );
+      ctx.strokeStyle = `rgba(220, 38, 38, ${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  }
+
+  // Hovered item highlight
+  if (
+    buildHover.hoveredItemId &&
+    buildHover.hoveredItemId !== state.selectedFurnitureId &&
+    !state.placingFurnitureId &&
+    !state.movingFurnitureId
+  ) {
+    const item = state.furniture.find((f) => f.id === buildHover.hoveredItemId);
+    if (item) {
+      const { width: w, height: h } = getRotatedDimensions(
+        item.type,
+        item.rotation,
+        item.isMainCounter,
+      );
+      drawRoundedRect(
+        ctx,
+        item.x * tile + 2,
+        item.y * tile + 2,
+        w * tile - 4,
+        h * tile - 4,
+        7,
+      );
+      ctx.strokeStyle = 'rgba(31, 94, 85, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Selected item crisp amber brackets
+  if (state.selectedFurnitureId && !state.movingFurnitureId) {
+    const item = state.furniture.find((f) => f.id === state.selectedFurnitureId);
+    if (item) {
+      const { width: w, height: h } = getRotatedDimensions(
+        item.type,
+        item.rotation,
+        item.isMainCounter,
+      );
+      drawRoundedRect(
+        ctx,
+        item.x * tile - 2,
+        item.y * tile - 2,
+        w * tile + 4,
+        h * tile + 4,
+        8,
+      );
+      ctx.strokeStyle = '#D4841A';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawBuildGhostPreview(
+  ctx: CanvasRenderingContext2D,
+  tile: number,
+  state: GameStoreState,
+  buildHover: BuildHoverState,
+) {
+  if (buildHover.gx < -2 || buildHover.gy < -2) return;
+
+  const movingItem = state.movingFurnitureId
+    ? state.furniture.find((f) => f.id === state.movingFurnitureId) ?? null
+    : null;
+  const activeType: PlacedItemType | null = state.placingFurnitureId
+    ? state.placingFurnitureId
+    : movingItem
+      ? movingItem.type
+      : null;
+
+  if (!activeType || activeType === 'door') return;
+
+  const def = FURNITURE_CATALOG[activeType];
+  const { width: w, height: h } = getRotatedDimensions(
+    activeType,
+    state.buildRotation,
+    movingItem?.isMainCounter,
+  );
+
+  const check = canPlaceFurnitureAt(state.gridWidth, state.gridHeight, state.furniture, {
+    id: movingItem?.id,
+    type: activeType,
+    x: buildHover.gx,
+    y: buildHover.gy,
+    rotation: state.buildRotation,
+    isMainCounter: movingItem?.isMainCounter,
+  });
+
+  const affordable = movingItem ? true : state.cash >= def.cost;
+  const isValid = check.ok && affordable;
+  const errorReason = !affordable ? 'Không đủ ngân quỹ' : check.reason;
+
+  const px = buildHover.gx * tile;
+  const py = buildHover.gy * tile;
+  const pw = w * tile;
+  const ph = h * tile;
+
+  ctx.save();
+
+  // Ghost item preview silhouette inside the footprint
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  const ghostItem: PlacedFurnitureItem = {
+    id: 'ghost-preview',
+    type: activeType,
+    label: movingItem?.label ?? def.name,
+    x: buildHover.gx,
+    y: buildHover.gy,
+    rotation: state.buildRotation,
+    purchaseCost: def.cost,
+    isMainCounter: movingItem?.isMainCounter,
+  };
+  if (def.isTable) {
+    const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
+    drawTableItem(
+      ctx,
+      {
+        id: 'ghost-table',
+        label: ghostItem.label,
+        variant: activeType as 'table_inox' | 'table_vintage',
+        rotation: state.buildRotation,
+        x: buildHover.gx,
+        y: buildHover.gy,
+        width: geom.width,
+        height: geom.height,
+        seatX: geom.seatX,
+        seatY: geom.seatY,
+        seatTile: geom.seatTile,
+        plateX: geom.plateX,
+        plateY: geom.plateY,
+      },
+      tile,
+      state,
+      null,
+      false,
+      false,
+    );
+  } else {
+    drawPlacedItemByType(ctx, ghostItem, tile, state, { kind: null, id: null }, true);
+  }
+  ctx.restore();
+
+  // Green / Red translucent tint over footprint
+  drawRoundedRect(ctx, px + 2, py + 2, pw - 4, ph - 4, 8);
+  ctx.fillStyle = isValid ? 'rgba(22, 163, 74, 0.32)' : 'rgba(220, 38, 38, 0.36)';
+  ctx.fill();
+  ctx.strokeStyle = isValid ? '#15803D' : '#DC2626';
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash([6, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // If table, also preview the active seat tile so rotation R is crystal clear
+  if (def.isTable) {
+    const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
+    const sx = geom.seatTile.x * tile;
+    const sy = geom.seatTile.y * tile;
+    drawRoundedRect(ctx, sx + 4, sy + 4, tile - 8, tile - 8, 6);
+    ctx.fillStyle = isValid ? 'rgba(22, 163, 74, 0.25)' : 'rgba(220, 38, 38, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = isValid ? '#16A34A' : '#DC2626';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = isValid ? '#14532D' : '#7F1D1D';
+    ctx.font = `700 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GHẾ', sx + tile / 2, sy + tile / 2);
+  }
+
+  // Error reason pill if invalid
+  if (!isValid && errorReason) {
+    ctx.font = `700 ${Math.round(Math.max(11, tile * 0.18))}px "Plus Jakarta Sans", sans-serif`;
+    const textW = ctx.measureText(errorReason).width + 16;
+    const pillH = Math.max(22, tile * 0.36);
+    const pillX = Math.max(
+      4,
+      Math.min(state.gridWidth * tile - textW - 4, px + pw / 2 - textW / 2),
+    );
+    const pillY = py > tile * 0.6 ? py - pillH - 6 : py + ph + 6;
+    drawRoundedRect(ctx, pillX, pillY, textW, pillH, 6);
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.94)';
+    ctx.fill();
+    ctx.fillStyle = '#FEF2F2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(errorReason, pillX + textW / 2, pillY + pillH / 2);
+  }
+
+  ctx.restore();
+}
+
+function drawPlacedItemByType(
+  ctx: CanvasRenderingContext2D,
+  item: PlacedFurnitureItem,
+  tile: number,
+  state: GameStoreState,
+  hover: HoverTarget,
+  _isBuildOverlay: boolean,
+) {
+  const { width: w, height: h } = getRotatedDimensions(
+    item.type,
+    item.rotation,
+    item.isMainCounter,
+  );
+  const x = item.x * tile;
+  const y = item.y * tile;
+  const pxW = w * tile;
+  const pxH = h * tile;
+
+  switch (item.type) {
+    case 'door':
+      drawEntranceDoor(ctx, x, y, pxW, pxH, tile);
+      break;
+    case 'rice_cabinet':
+      if (item.isMainCounter) {
+        drawGlassCounter(ctx, x, y, pxW, pxH, tile, state, item.rotation);
+      } else {
+        drawCompactRiceCabinet(ctx, x, y, pxW, pxH, tile, state);
+      }
+      break;
+    case 'trash': {
+      const hasBurnt = state.grills.some((g) => g.status === 'burnt');
+      const isHovered = hover.kind === 'trash' && hover.id === item.id;
+      drawTrashBin(ctx, x, y, tile, hasBurnt, isHovered);
+      break;
+    }
+    case 'grill_3':
+      drawGrillStation3(ctx, item, tile, state, hover);
+      break;
+    case 'grill_1':
+      drawGrillStation1(ctx, item, tile, state, hover);
+      break;
+    case 'fan':
+      drawStandingFan(ctx, x, y, tile, item.rotation, state.ambientTime);
+      break;
+    case 'ac':
+      drawAirConditioner(ctx, x, y, pxW, pxH, tile, item.y === 0, state.ambientTime);
+      break;
+    case 'potted_plant':
+      drawPottedPlant(ctx, x, y, tile, state.ambientTime, item.x);
+      break;
+    case 'saigon_poster':
+      drawSaigonPoster(ctx, x, y, tile, item.y === 0, item.rotation);
+      break;
+    case 'lantern_gold':
+      drawLanternGold(ctx, x, y, tile, item.y === 0, state.ambientTime);
+      break;
+    case 'altar_than_tai':
+      drawAltarThanTai(ctx, x, y, tile, item.rotation, state.ambientTime);
+      break;
+    case 'neon_sign':
+      drawNeonSign(ctx, x, y, pxW, pxH, tile, item.y === 0, state.ambientTime);
+      break;
+    default:
+      break;
+  }
+}
+
 function drawGlassCounter(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -400,19 +817,19 @@ function drawGlassCounter(
   h: number,
   tile: number,
   state: GameStoreState,
+  rotation: FurnitureRotation,
 ) {
+  const isVertical = rotation === 90 || rotation === 270;
   const pad = tile * 0.08;
   const cx = x + pad;
   const cy = y + pad;
   const cw = w - pad * 2;
   const ch = h - pad * 2;
 
-  // Drop shadow
   ctx.fillStyle = 'rgba(28, 22, 16, 0.18)';
   drawRoundedRect(ctx, cx + 4, cy + 7, cw, ch, 8);
   ctx.fill();
 
-  // Stainless steel lower cabinet body
   drawRoundedRect(ctx, cx, cy, cw, ch, 8);
   const bodyGrad = ctx.createLinearGradient(cx, cy, cx, cy + ch);
   bodyGrad.addColorStop(0, '#E2E6E9');
@@ -423,90 +840,56 @@ function drawGlassCounter(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Glass display case interior
   const gx = cx + tile * 0.14;
   const gy = cy + tile * 0.14;
   const gw = cw - tile * 0.28;
-  const gh = ch - tile * 0.42;
+  const gh = ch - tile * 0.4;
 
   drawRoundedRect(ctx, gx, gy, gw, gh, 5);
   ctx.fillStyle = state.upgrades.includes('golden_cabinet') ? '#FFF5DC' : '#F4F1EA';
   ctx.fill();
 
-  // Food trays inside glass counter: Cơm tấm, Bì, Chả trứng, Ốp la, Mỡ hành & Đồ chua, Canh khổ qua
-  const trayW = gw / 4 - 8;
-  const trayH = gh - 14;
-  const trayY = gy + 7;
+  // Draw 4 trays horizontally or vertically depending on rotation
+  for (let i = 0; i < 4; i++) {
+    const tx = isVertical ? gx + 5 : gx + 5 + i * ((gw - 10) / 4 + 1.5);
+    const ty = isVertical ? gy + 5 + i * ((gh - 10) / 4 + 1.5) : gy + 6;
+    const tw = isVertical ? gw - 10 : (gw - 28) / 4;
+    const th = isVertical ? (gh - 28) / 4 : gh - 12;
 
-  // Tray 1: Steaming white broken rice (Cơm tấm)
-  const t1x = gx + 5;
-  drawRoundedRect(ctx, t1x, trayY, trayW, trayH, 4);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.strokeStyle = '#D5CFC4';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  // Rice grain texture dots
-  ctx.fillStyle = '#EFE9DD';
-  for (let i = 0; i < 12; i++) {
-    ctx.fillRect(
-      t1x + 6 + ((i * 11) % Math.max(8, trayW - 12)),
-      trayY + 6 + ((i * 7) % Math.max(8, trayH - 12)),
-      3,
-      2,
-    );
+    drawRoundedRect(ctx, tx, ty, tw, th, 4);
+    if (i === 0) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#D5CFC4';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (i === 1) {
+      ctx.fillStyle = '#E6B87A';
+      ctx.fill();
+      ctx.fillStyle = '#EAB338';
+      ctx.fillRect(tx + 2, ty + th * 0.52, tw - 4, th * 0.45);
+    } else if (i === 2) {
+      ctx.fillStyle = '#E8ECEF';
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(tx + tw * 0.5, ty + th * 0.5, Math.min(tw, th) * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(tx + tw * 0.5, ty + th * 0.5, Math.min(tw, th) * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#4B8B5A';
+      ctx.fill();
+      ctx.fillStyle = '#E56F34';
+      ctx.beginPath();
+      ctx.arc(tx + tw * 0.35, ty + th * 0.35, Math.min(tw, th) * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // Tray 2: Bì (shredded pork skin) & Chả trứng (steamed egg meatloaf)
-  const t2x = t1x + trayW + 7;
-  drawRoundedRect(ctx, t2x, trayY, trayW, trayH * 0.46, 4);
-  ctx.fillStyle = '#E6B87A';
-  ctx.fill();
-  drawRoundedRect(ctx, t2x, trayY + trayH * 0.54, trayW, trayH * 0.46, 4);
-  ctx.fillStyle = '#EAB338';
-  ctx.fill();
-  ctx.fillStyle = '#C95A21';
-  ctx.fillRect(t2x + 3, trayY + trayH * 0.54 + 2, trayW - 6, 4);
-
-  // Tray 3: Trứng ốp la (sunny-side-up eggs)
-  const t3x = t2x + trayW + 7;
-  drawRoundedRect(ctx, t3x, trayY, trayW, trayH, 4);
-  ctx.fillStyle = '#E8ECEF';
-  ctx.fill();
-  for (let row = 0; row < 2; row++) {
-    const ex = t3x + trayW * 0.5;
-    const ey = trayY + trayH * (row === 0 ? 0.3 : 0.72);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.ellipse(ex, ey, trayW * 0.34, trayH * 0.17, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#F59E0B';
-    ctx.beginPath();
-    ctx.arc(ex, ey, trayH * 0.095, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Tray 4: Mỡ hành (green), Đồ chua (orange), Canh khổ qua pot
-  const t4x = t3x + trayW + 7;
-  ctx.fillStyle = '#3A8B45';
-  ctx.beginPath();
-  ctx.arc(t4x + trayW * 0.28, trayY + trayH * 0.28, trayW * 0.24, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#E56F34';
-  ctx.beginPath();
-  ctx.arc(t4x + trayW * 0.74, trayY + trayH * 0.28, trayW * 0.22, 0, Math.PI * 2);
-  ctx.fill();
-  // Canh khổ qua pot
-  ctx.fillStyle = '#94A3B8';
-  ctx.beginPath();
-  ctx.arc(t4x + trayW * 0.5, trayY + trayH * 0.74, trayW * 0.32, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#4B8B5A';
-  ctx.beginPath();
-  ctx.arc(t4x + trayW * 0.5, trayY + trayH * 0.74, trayW * 0.24, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Glass glare diagonal reflection
+  // Glass glare
   ctx.save();
   drawRoundedRect(ctx, gx, gy, gw, gh, 5);
   ctx.clip();
@@ -520,43 +903,110 @@ function drawGlassCounter(
   ctx.fill();
   ctx.restore();
 
-  // Glass frame border
   drawRoundedRect(ctx, gx, gy, gw, gh, 5);
   ctx.strokeStyle = '#7C8A94';
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Label along counter bottom edge
   ctx.fillStyle = '#334155';
-  ctx.font = `700 ${Math.round(tile * 0.18)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `700 ${Math.round(tile * 0.17)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TỦ CƠM KÍNH', cx + cw / 2, cy + ch - tile * 0.14);
+  ctx.fillText('TỦ CƠM KÍNH', cx + cw / 2, cy + ch - tile * 0.13);
 }
 
-function drawCharcoalGrillStation(
+function drawCompactRiceCabinet(
   ctx: CanvasRenderingContext2D,
-  state: GameStoreState,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
   tile: number,
+  state: GameStoreState,
+) {
+  const pad = tile * 0.1;
+  const cx = x + pad;
+  const cy = y + pad;
+  const cw = w - pad * 2;
+  const ch = h - pad * 2;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.18)';
+  drawRoundedRect(ctx, cx + 3, cy + 5, cw, ch, 8);
+  ctx.fill();
+
+  drawRoundedRect(ctx, cx, cy, cw, ch, 8);
+  const bodyGrad = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  bodyGrad.addColorStop(0, '#E2E8F0');
+  bodyGrad.addColorStop(1, '#CBD5E1');
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Steaming stainless rice pot + warming pan
+  const gx = cx + tile * 0.12;
+  const gy = cy + tile * 0.12;
+  const gw = cw - tile * 0.24;
+  const gh = ch - tile * 0.42;
+
+  drawRoundedRect(ctx, gx, gy, gw, gh, 5);
+  ctx.fillStyle = '#FFFDF7';
+  ctx.fill();
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Rice pot circle
+  ctx.fillStyle = '#F8FAFC';
+  ctx.beginPath();
+  ctx.arc(gx + gw * 0.34, gy + gh * 0.5, gh * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Subtle animated steam ring
+  const pulse = 0.5 + 0.5 * Math.sin(state.ambientTime * 3);
+  ctx.fillStyle = `rgba(255, 255, 255, ${0.4 + pulse * 0.3})`;
+  ctx.beginPath();
+  ctx.arc(gx + gw * 0.34, gy + gh * 0.5, gh * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pork chop tray
+  drawRoundedRect(ctx, gx + gw * 0.62, gy + gh * 0.16, gw * 0.3, gh * 0.68, 4);
+  ctx.fillStyle = '#FDE68A';
+  ctx.fill();
+  ctx.fillStyle = '#C9641C';
+  ctx.beginPath();
+  ctx.ellipse(gx + gw * 0.77, gy + gh * 0.5, gw * 0.1, gh * 0.2, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#334155';
+  ctx.font = `700 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TỦ CƠM', cx + cw / 2, cy + ch - tile * 0.14);
+}
+
+function drawGrillStation3(
+  ctx: CanvasRenderingContext2D,
+  item: PlacedFurnitureItem,
+  tile: number,
+  state: GameStoreState,
   hover: HoverTarget,
 ) {
-  if (state.grills.length === 0) return;
+  const stationSlots = state.grills.filter((g) => g.furnitureId === item.id);
+  const { width: w, height: h } = getRotatedDimensions('grill_3', item.rotation);
+  const sx = item.x * tile + tile * 0.04;
+  const sy = item.y * tile + tile * 0.06;
+  const sw = w * tile - tile * 0.08;
+  const sh = h * tile - tile * 0.16;
 
-  const minX = Math.min(...state.grills.map((g) => g.x));
-  const maxX = Math.max(...state.grills.map((g) => g.x)) + 1;
-  const minY = Math.min(...state.grills.map((g) => g.y));
-
-  const sx = minX * tile;
-  const sy = minY * tile + tile * 0.08;
-  const sw = (maxX - minX) * tile;
-  const sh = tile * 1.48;
-
-  // Shadow
   ctx.fillStyle = 'rgba(25, 18, 14, 0.26)';
   drawRoundedRect(ctx, sx + 4, sy + 7, sw, sh, 8);
   ctx.fill();
 
-  // Dark cast-iron grill frame
   drawRoundedRect(ctx, sx, sy, sw, sh, 8);
   ctx.fillStyle = '#2B2420';
   ctx.fill();
@@ -564,24 +1014,25 @@ function drawCharcoalGrillStation(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Glowing red charcoal bed pulsing gently
   const glowPulse = 0.78 + 0.22 * Math.sin(state.ambientTime * 4.5);
   const bedPad = tile * 0.1;
-  drawRoundedRect(ctx, sx + bedPad, sy + bedPad, sw - bedPad * 2, tile * 0.92, 5);
-  const coalGrad = ctx.createLinearGradient(sx, sy, sx, sy + tile);
+  const bedW = sw - bedPad * 2;
+  const bedH = sh - tile * 0.38;
+  drawRoundedRect(ctx, sx + bedPad, sy + bedPad, bedW, bedH, 5);
+  const coalGrad = ctx.createLinearGradient(sx, sy, sx, sy + bedH);
   coalGrad.addColorStop(0, `rgba(234, 88, 12, ${0.85 * glowPulse})`);
   coalGrad.addColorStop(0.55, `rgba(185, 28, 28, ${0.95 * glowPulse})`);
   coalGrad.addColorStop(1, '#451A14');
   ctx.fillStyle = coalGrad;
   ctx.fill();
 
-  // Metal grill grate bars
+  // Grate bars
   ctx.strokeStyle = 'rgba(28, 25, 23, 0.72)';
   ctx.lineWidth = 2;
   for (let gx = sx + bedPad + 6; gx < sx + sw - bedPad - 4; gx += 10) {
     ctx.beginPath();
     ctx.moveTo(gx, sy + bedPad);
-    ctx.lineTo(gx, sy + bedPad + tile * 0.92);
+    ctx.lineTo(gx, sy + bedPad + bedH);
     ctx.stroke();
   }
 
@@ -592,22 +1043,60 @@ function drawCharcoalGrillStation(
     ? ECONOMY_CONFIG.grillZones.honeyGoldenEnd
     : ECONOMY_CONFIG.grillZones.defaultGoldenEnd;
 
-  // Render each grill slot dynamically by its (x, y)
-  for (const g of state.grills) {
-    const isHovered = hover.kind === 'grill' && hover.id === g.id;
-    drawSingleGrillSlot(ctx, g, tile, isHovered, goldenStart, goldenEnd, state.ambientTime);
+  // Render slots belonging to this station (or preview empty hotkeys when in ghost)
+  if (stationSlots.length > 0) {
+    for (const g of stationSlots) {
+      const isHovered = hover.kind === 'grill' && hover.id === g.id;
+      drawSingleGrillSlot(ctx, g, tile, isHovered, goldenStart, goldenEnd, state.ambientTime);
+    }
   }
 
-  // Station title at bottom of grill frame
   ctx.fillStyle = '#F5D0A9';
-  ctx.font = `700 ${Math.round(tile * 0.17)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `700 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(
-    `BẾP THAN 3 VỈ · KHAY GIỮ NÓNG: ${state.warmingTrayCount}`,
-    sx + sw / 2,
-    sy + sh - tile * 0.16,
-  );
+  ctx.fillText('BẾP THAN 3 VỈ', sx + sw / 2, sy + sh - tile * 0.15);
+}
+
+function drawGrillStation1(
+  ctx: CanvasRenderingContext2D,
+  item: PlacedFurnitureItem,
+  tile: number,
+  state: GameStoreState,
+  hover: HoverTarget,
+) {
+  const slot = state.grills.find((g) => g.furnitureId === item.id);
+  const sx = item.x * tile + tile * 0.06;
+  const sy = item.y * tile + tile * 0.06;
+  const sw = tile * 0.88;
+  const sh = tile * 0.88;
+
+  ctx.fillStyle = 'rgba(25, 18, 14, 0.24)';
+  drawRoundedRect(ctx, sx + 3, sy + 5, sw, sh, 8);
+  ctx.fill();
+
+  drawRoundedRect(ctx, sx, sy, sw, sh, 8);
+  ctx.fillStyle = '#2B2420';
+  ctx.fill();
+  ctx.strokeStyle = '#6B594E';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const glowPulse = 0.78 + 0.22 * Math.sin(state.ambientTime * 4.5);
+  drawRoundedRect(ctx, sx + 5, sy + 5, sw - 10, sh - 10, 5);
+  ctx.fillStyle = `rgba(217, 70, 19, ${0.88 * glowPulse})`;
+  ctx.fill();
+
+  if (slot) {
+    const goldenStart = state.upgrades.includes('honey_marinade')
+      ? ECONOMY_CONFIG.grillZones.honeyGoldenStart
+      : ECONOMY_CONFIG.grillZones.defaultGoldenStart;
+    const goldenEnd = state.upgrades.includes('honey_marinade')
+      ? ECONOMY_CONFIG.grillZones.honeyGoldenEnd
+      : ECONOMY_CONFIG.grillZones.defaultGoldenEnd;
+    const isHovered = hover.kind === 'grill' && hover.id === slot.id;
+    drawSingleGrillSlot(ctx, slot, tile, isHovered, goldenStart, goldenEnd, state.ambientTime);
+  }
 }
 
 function drawSingleGrillSlot(
@@ -620,13 +1109,12 @@ function drawSingleGrillSlot(
   ambientTime: number,
 ) {
   const cx = (g.x + 0.5) * tile;
-  const cy = (g.y + 0.58) * tile;
-  const slotX = g.x * tile + tile * 0.12;
-  const slotY = g.y * tile + tile * 0.18;
-  const slotW = tile * 0.76;
+  const cy = (g.y + 0.52) * tile;
+  const slotX = g.x * tile + tile * 0.1;
+  const slotY = g.y * tile + tile * 0.1;
+  const slotW = tile * 0.8;
   const slotH = tile * 0.8;
 
-  // Slot hover or state highlight ring
   if (isHovered || g.status === 'golden' || g.status === 'burnt') {
     drawRoundedRect(ctx, slotX, slotY, slotW, slotH, 6);
     if (g.status === 'golden') {
@@ -648,12 +1136,11 @@ function drawSingleGrillSlot(
     }
   }
 
-  // Hotkey label
-  ctx.fillStyle = 'rgba(255, 247, 237, 0.72)';
+  ctx.fillStyle = 'rgba(255, 247, 237, 0.78)';
   ctx.font = `700 ${Math.round(tile * 0.16)}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(g.hotkey, slotX + 4, slotY + 3);
+  ctx.fillText(g.hotkey, slotX + 4, slotY + 2);
 
   if (g.status === 'empty') {
     if (isHovered) {
@@ -666,15 +1153,13 @@ function drawSingleGrillSlot(
     return;
   }
 
-  // Draw pork chop with squash-and-stretch pop pulse
   const scale = 1 + g.pulse * 0.16;
   ctx.save();
   ctx.translate(cx, cy - tile * 0.04);
   ctx.scale(scale, scale);
 
-  // Pork chop silhouette
   ctx.beginPath();
-  ctx.ellipse(0, 0, tile * 0.28, tile * 0.2, -0.18, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, tile * 0.27, tile * 0.19, -0.18, 0, Math.PI * 2);
 
   if (g.status === 'raw') {
     ctx.fillStyle = '#E58A7E';
@@ -688,22 +1173,19 @@ function drawSingleGrillSlot(
     ctx.strokeStyle = '#6B2A09';
     ctx.lineWidth = 2.2;
     ctx.stroke();
-    // Caramelized grill char stripes
     ctx.strokeStyle = '#4A1D08';
     ctx.lineWidth = 2;
     for (let i = -1; i <= 1; i++) {
       ctx.beginPath();
-      ctx.moveTo(i * tile * 0.11 - 5, -tile * 0.11);
-      ctx.lineTo(i * tile * 0.11 + 5, tile * 0.11);
+      ctx.moveTo(i * tile * 0.1 - 4, -tile * 0.1);
+      ctx.lineTo(i * tile * 0.1 + 4, tile * 0.1);
       ctx.stroke();
     }
-    // Glossy honey highlight
     ctx.fillStyle = 'rgba(254, 240, 138, 0.45)';
     ctx.beginPath();
-    ctx.ellipse(-tile * 0.08, -tile * 0.06, tile * 0.09, tile * 0.04, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(-tile * 0.08, -tile * 0.05, tile * 0.08, tile * 0.04, -0.3, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Burnt
     ctx.fillStyle = '#26211F';
     ctx.fill();
     ctx.strokeStyle = '#110E0D';
@@ -711,24 +1193,21 @@ function drawSingleGrillSlot(
     ctx.stroke();
   }
 
-  // Tiny bone tip
   ctx.fillStyle = g.status === 'burnt' ? '#57534E' : '#F6EFE6';
   ctx.beginPath();
-  ctx.arc(tile * 0.22, -tile * 0.06, tile * 0.055, 0, Math.PI * 2);
+  ctx.arc(tile * 0.21, -tile * 0.05, tile * 0.05, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Crisp 3-zone progress bar right below the chop on Canvas (60fps smooth)
   const barX = g.x * tile + tile * 0.14;
-  const barY = g.y * tile + tile * 0.94;
+  const barY = g.y * tile + tile * 0.82;
   const barW = tile * 0.72;
-  const barH = Math.max(6, tile * 0.11);
+  const barH = Math.max(5, tile * 0.1);
 
   ctx.fillStyle = '#1C1917';
   drawRoundedRect(ctx, barX, barY, barW, barH, 3);
   ctx.fill();
 
-  // Zone background markers (raw | golden | burnt)
   const gStartPx = barW * (goldenStart / 100);
   const gEndPx = barW * (goldenEnd / 100);
   ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
@@ -736,20 +1215,18 @@ function drawSingleGrillSlot(
   ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
   ctx.fillRect(barX + gEndPx, barY + 1, barW - gEndPx, barH - 2);
 
-  // Actual fill
   const fillW = Math.max(2, barW * (Math.min(100, g.progress) / 100));
   ctx.fillStyle =
     g.status === 'golden' ? '#F59E0B' : g.status === 'burnt' ? '#EF4444' : '#FCA5A5';
   drawRoundedRect(ctx, barX, barY, fillW, barH, 3);
   ctx.fill();
 
-  // Action prompt when golden or burnt
   if (g.status === 'golden' || g.status === 'burnt') {
     ctx.fillStyle = g.status === 'golden' ? '#FEF08A' : '#FCA5A5';
-    ctx.font = `700 ${Math.round(tile * 0.15)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `700 ${Math.round(tile * 0.14)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(g.status === 'golden' ? 'GẮP!' : 'VỨT!', cx, slotY + tile * 0.19);
+    ctx.fillText(g.status === 'golden' ? 'GẮP!' : 'VỨT!', cx, slotY + tile * 0.22);
   }
 }
 
@@ -762,16 +1239,14 @@ function drawTrashBin(
   isHovered: boolean,
 ) {
   const cx = x + tile * 0.5;
-  const cy = y + tile * 0.55;
+  const cy = y + tile * 0.52;
   const r = tile * 0.34;
 
-  // Shadow
   ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
   ctx.beginPath();
   ctx.arc(cx + 3, cy + 5, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Pulsing red ring if there's burnt pork to dispose
   if (hasBurnt || isHovered) {
     ctx.strokeStyle = hasBurnt ? '#EF4444' : '#94A3B8';
     ctx.lineWidth = 2.5;
@@ -780,7 +1255,6 @@ function drawTrashBin(
     ctx.stroke();
   }
 
-  // Metal bin body
   ctx.fillStyle = isHovered ? '#64748B' : '#475569';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -789,16 +1263,15 @@ function drawTrashBin(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Lid handle
   ctx.fillStyle = '#1E293B';
   drawRoundedRect(ctx, cx - tile * 0.14, cy - tile * 0.04, tile * 0.28, tile * 0.08, 3);
   ctx.fill();
 
   ctx.fillStyle = '#334155';
-  ctx.font = `700 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `700 ${Math.round(tile * 0.15)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText('THÙNG RÁC', cx, y + tile * 0.96);
+  ctx.fillText('THÙNG RÁC', cx, y + tile * 0.9);
 }
 
 function drawEntranceDoor(
@@ -809,7 +1282,6 @@ function drawEntranceDoor(
   h: number,
   tile: number,
 ) {
-  // Warm sunlight cone spilling in from Saigon street
   const sunGrad = ctx.createLinearGradient(x + w / 2, y + h, x + w / 2, y - tile * 0.6);
   sunGrad.addColorStop(0, 'rgba(255, 226, 155, 0.36)');
   sunGrad.addColorStop(1, 'rgba(255, 226, 155, 0)');
@@ -822,7 +1294,6 @@ function drawEntranceDoor(
   ctx.closePath();
   ctx.fill();
 
-  // Welcome doormat
   const matX = x + tile * 0.16;
   const matY = y + tile * 0.16;
   const matW = w - tile * 0.32;
@@ -840,50 +1311,64 @@ function drawEntranceDoor(
   ctx.textBaseline = 'middle';
   ctx.fillText('CỬA VÀO', x + w / 2, matY + matH / 2);
 
-  // Vintage green iron sliding door rails on left & right edges
   ctx.fillStyle = '#1F5E55';
   ctx.fillRect(x - 4, y + h - 10, 12, 10);
   ctx.fillRect(x + w - 8, y + h - 10, 12, 10);
 }
 
-function drawStainlessTable(
+function drawTableItem(
   ctx: CanvasRenderingContext2D,
-  table: GameStoreState['tables'][number],
+  table: TableEntity,
   tile: number,
   state: GameStoreState,
   seatedCust: CustomerEntity | null,
   isSelected: boolean,
   isHovered: boolean,
 ) {
-  const tx = table.x * tile + tile * 0.16;
-  const ty = table.y * tile + tile * 0.25;
-  const tw = table.width * tile - tile * 0.32;
-  const th = tile * 1.25;
+  const isVintage = table.variant === 'table_vintage';
+  const rot = table.rotation ?? 0;
+  const isSideways = rot === 90 || rot === 270;
 
-  // Two classic Saigon red plastic stools (top & bottom of table)
+  const tx = isSideways ? table.x * tile + tile * 0.36 : table.x * tile + tile * 0.16;
+  const ty = isSideways ? table.y * tile + tile * 0.16 : table.y * tile + tile * 0.25;
+  const tw = isSideways ? tile * 1.25 : table.width * tile - tile * 0.32;
+  const th = isSideways ? table.height * tile - tile * 0.32 : tile * 1.25;
+
   const drawStool = (sx: number, sy: number) => {
     ctx.fillStyle = 'rgba(28, 22, 16, 0.16)';
     drawRoundedRect(ctx, sx - tile * 0.22 + 2, sy - tile * 0.18 + 3, tile * 0.44, tile * 0.36, 6);
     ctx.fill();
 
     drawRoundedRect(ctx, sx - tile * 0.22, sy - tile * 0.18, tile * 0.44, tile * 0.36, 6);
-    ctx.fillStyle = '#C83E32';
+    ctx.fillStyle = isVintage ? '#78350F' : '#C83E32';
     ctx.fill();
-    ctx.strokeStyle = '#8F261D';
+    ctx.strokeStyle = isVintage ? '#451A03' : '#8F261D';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Center stool grip hole
-    ctx.fillStyle = '#7F1D1D';
+    ctx.fillStyle = isVintage ? '#D97706' : '#7F1D1D';
     ctx.beginPath();
     ctx.arc(sx, sy, tile * 0.045, 0, Math.PI * 2);
     ctx.fill();
   };
 
-  drawStool(table.plateX * tile, table.y * tile + tile * 0.15);
+  // Opposite decorative stool + active customer seat stool
+  const oppX =
+    rot === 90
+      ? (table.x + 1.85) * tile
+      : rot === 270
+        ? (table.x + 0.15) * tile
+        : (table.x + 1.0) * tile;
+  const oppY =
+    rot === 180
+      ? (table.y + 1.85) * tile
+      : rot === 0
+        ? (table.y + 0.15) * tile
+        : (table.y + 1.0) * tile;
+
+  drawStool(oppX, oppY);
   drawStool(table.seatX * tile, table.seatY * tile);
 
-  // Selection halo around table if its customer is selected
   if (isSelected || isHovered) {
     drawRoundedRect(ctx, tx - 5, ty - 5, tw + 10, th + 10, 11);
     ctx.strokeStyle = isSelected ? '#D4841A' : 'rgba(31, 94, 85, 0.7)';
@@ -891,62 +1376,73 @@ function drawStainlessTable(
     ctx.stroke();
   }
 
-  // Table cast shadow
   ctx.fillStyle = 'rgba(28, 22, 16, 0.18)';
   drawRoundedRect(ctx, tx + 4, ty + 6, tw, th, 8);
   ctx.fill();
 
-  // Brushed stainless steel tabletop
   drawRoundedRect(ctx, tx, ty, tw, th, 8);
-  const inoxGrad = ctx.createLinearGradient(tx, ty, tx + tw, ty + th);
-  inoxGrad.addColorStop(0, '#EDF2F5');
-  inoxGrad.addColorStop(0.45, '#D7E0E6');
-  inoxGrad.addColorStop(0.6, '#F4F7F9');
-  inoxGrad.addColorStop(1, '#BDC9D1');
-  ctx.fillStyle = inoxGrad;
-  ctx.fill();
-  ctx.strokeStyle = '#7E8D97';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  if (isVintage) {
+    const woodGrad = ctx.createLinearGradient(tx, ty, tx + tw, ty + th);
+    woodGrad.addColorStop(0, '#925128');
+    woodGrad.addColorStop(0.5, '#7C3E1B');
+    woodGrad.addColorStop(1, '#5D2D12');
+    ctx.fillStyle = woodGrad;
+    ctx.fill();
+    ctx.strokeStyle = '#3F1D0A';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
 
-  // Inner metallic rim highlight
-  drawRoundedRect(ctx, tx + 4, ty + 4, tw - 8, th - 8, 5);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+    // Brass inlay rim
+    drawRoundedRect(ctx, tx + 5, ty + 5, tw - 10, th - 10, 5);
+    ctx.strokeStyle = 'rgba(245, 196, 105, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  } else {
+    const inoxGrad = ctx.createLinearGradient(tx, ty, tx + tw, ty + th);
+    inoxGrad.addColorStop(0, '#EDF2F5');
+    inoxGrad.addColorStop(0.45, '#D7E0E6');
+    inoxGrad.addColorStop(0.6, '#F4F7F9');
+    inoxGrad.addColorStop(1, '#BDC9D1');
+    ctx.fillStyle = inoxGrad;
+    ctx.fill();
+    ctx.strokeStyle = '#7E8D97';
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
-  // Table condiment set (chopstick holder + chili fish sauce bowl)
+    drawRoundedRect(ctx, tx + 4, ty + 4, tw - 8, th - 8, 5);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
   const condX = tx + tw - tile * 0.24;
   const condY = ty + tile * 0.24;
   ctx.fillStyle = '#B91C1C';
   ctx.beginPath();
-  ctx.arc(condX, condY, tile * 0.09, 0, Math.PI * 2);
+  ctx.arc(condX, condY, tile * 0.085, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#F59E0B';
   ctx.beginPath();
-  ctx.arc(condX - tile * 0.2, condY + tile * 0.02, tile * 0.07, 0, Math.PI * 2);
+  ctx.arc(condX - tile * 0.18, condY + tile * 0.02, tile * 0.065, 0, Math.PI * 2);
   ctx.fill();
 
-  // Iced tea pitcher if iced_tea_fan upgrade owned
   if (state.upgrades.includes('iced_tea_fan')) {
     ctx.fillStyle = '#0D9488';
     ctx.beginPath();
-    ctx.arc(tx + tile * 0.22, ty + tile * 0.24, tile * 0.09, 0, Math.PI * 2);
+    ctx.arc(tx + tile * 0.22, ty + tile * 0.24, tile * 0.085, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#CCFBF1';
     ctx.beginPath();
-    ctx.arc(tx + tile * 0.22, ty + tile * 0.24, tile * 0.05, 0, Math.PI * 2);
+    ctx.arc(tx + tile * 0.22, ty + tile * 0.24, tile * 0.045, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Subtle table label
-  ctx.fillStyle = '#64748B';
-  ctx.font = `600 ${Math.round(tile * 0.16)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillStyle = isVintage ? '#FDE68A' : '#64748B';
+  ctx.font = `600 ${Math.round(tile * 0.15)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
-  ctx.fillText(table.label, tx + 8, ty + th - 5);
+  ctx.fillText(isVintage ? `${table.label} ★` : table.label, tx + 7, ty + th - 5);
 
-  // If customer is eating, draw their served Cơm Tấm plate right on the table!
   if (seatedCust && seatedCust.status === 'eating' && seatedCust.servedItems) {
     drawServedPlateOnTable(
       ctx,
@@ -958,6 +1454,369 @@ function drawStainlessTable(
   }
 }
 
+function drawStandingFan(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tile: number,
+  rotation: FurnitureRotation,
+  ambientTime: number,
+) {
+  const cx = x + tile * 0.5;
+  const cy = y + tile * 0.52;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 2, cy + tile * 0.24, tile * 0.26, tile * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Teal base
+  ctx.fillStyle = '#0F766E';
+  ctx.beginPath();
+  ctx.arc(cx, cy + tile * 0.18, tile * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#134E4A';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Wire fan head rotated in direction
+  ctx.save();
+  ctx.translate(cx, cy - tile * 0.05);
+  ctx.rotate((rotation * Math.PI) / 180);
+
+  ctx.fillStyle = '#ECFEFF';
+  ctx.beginPath();
+  ctx.arc(0, 0, tile * 0.28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0D9488';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Spinning blades
+  ctx.save();
+  ctx.rotate(ambientTime * 14);
+  ctx.fillStyle = '#14B8A6';
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate((Math.PI * 2) / 3);
+    ctx.beginPath();
+    ctx.ellipse(tile * 0.11, 0, tile * 0.11, tile * 0.05, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#0F766E';
+  ctx.beginPath();
+  ctx.arc(0, 0, tile * 0.06, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle wind wisps downward in local space
+  const windOffset = (ambientTime * 1.4) % 1;
+  ctx.strokeStyle = `rgba(45, 212, 191, ${0.5 * (1 - windOffset)})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, tile * (0.28 + windOffset * 0.18), tile * 0.18, 0.3, Math.PI - 0.3);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawAirConditioner(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tile: number,
+  onWall: boolean,
+  ambientTime: number,
+) {
+  const pad = tile * 0.1;
+  const ax = x + pad;
+  const ay = y + (onWall ? tile * 0.18 : pad);
+  const aw = w - pad * 2;
+  const ah = onWall ? tile * 0.56 : h - pad * 2;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  drawRoundedRect(ctx, ax + 3, ay + 5, aw, ah, 7);
+  ctx.fill();
+
+  drawRoundedRect(ctx, ax, ay, aw, ah, 7);
+  const grad = ctx.createLinearGradient(ax, ay, ax, ay + ah);
+  grad.addColorStop(0, '#F8FAFC');
+  grad.addColorStop(1, '#CBD5E1');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Vent louvers
+  ctx.fillStyle = '#0F172A';
+  drawRoundedRect(ctx, ax + 8, ay + ah * 0.58, aw - 16, ah * 0.24, 3);
+  ctx.fill();
+
+  // Green LED status dot & temperature readout
+  ctx.fillStyle = '#10B981';
+  ctx.beginPath();
+  ctx.arc(ax + aw - 12, ay + ah * 0.28, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#0284C7';
+  ctx.font = `700 ${Math.round(tile * 0.16)}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('24°C', ax + 10, ay + ah * 0.3);
+
+  // Cool mist lines below AC
+  const drift = (ambientTime * 1.2) % 1;
+  ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 * (1 - drift)})`;
+  ctx.lineWidth = 1.6;
+  for (let i = 1; i <= 3; i++) {
+    const lx = ax + (aw / 4) * i;
+    const ly = ay + ah + 2 + drift * tile * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(lx, ly + tile * 0.14);
+    ctx.stroke();
+  }
+}
+
+function drawPottedPlant(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tile: number,
+  ambientTime: number,
+  seedX: number,
+) {
+  const cx = x + tile * 0.5;
+  const cy = y + tile * 0.55;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 2, cy + tile * 0.22, tile * 0.28, tile * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Terracotta ceramic pot
+  ctx.fillStyle = '#B45309';
+  ctx.beginPath();
+  ctx.arc(cx, cy + tile * 0.12, tile * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#451A03';
+  ctx.beginPath();
+  ctx.arc(cx, cy + tile * 0.1, tile * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Gently swaying tropical leaves
+  const sway = Math.sin(ambientTime * 2.1 + seedX) * 0.08;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(sway);
+  const leafAngles = [-2.4, -1.6, -0.7, 0.2, 1.1, 2.0];
+  for (let i = 0; i < leafAngles.length; i++) {
+    ctx.save();
+    ctx.rotate(leafAngles[i]);
+    ctx.fillStyle = i % 2 === 0 ? '#15803D' : '#22C55E';
+    ctx.beginPath();
+    ctx.ellipse(tile * 0.18, 0, tile * 0.18, tile * 0.08, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawSaigonPoster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tile: number,
+  onWall: boolean,
+  rotation: FurnitureRotation,
+) {
+  const cx = x + tile * 0.5;
+  const cy = y + tile * 0.5;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (!onWall) {
+    ctx.rotate((rotation * Math.PI) / 180);
+  }
+
+  const w = tile * 0.72;
+  const h = onWall ? tile * 0.72 : tile * 0.76;
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  drawRoundedRect(ctx, -w / 2 + 2, -h / 2 + 4, w, h, 5);
+  ctx.fill();
+
+  // Wooden vintage frame
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 5);
+  ctx.fillStyle = '#FEF3C7';
+  ctx.fill();
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Retro Saigon sunset & Ben Thanh silhouette motif
+  ctx.fillStyle = '#EA580C';
+  ctx.beginPath();
+  ctx.arc(0, -h * 0.08, w * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#1F5E55';
+  ctx.fillRect(-w * 0.28, h * 0.06, w * 0.56, h * 0.26);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(-w * 0.08, -h * 0.06, w * 0.16, h * 0.34);
+
+  ctx.restore();
+}
+
+function drawLanternGold(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tile: number,
+  onWall: boolean,
+  ambientTime: number,
+) {
+  const cx = x + tile * 0.5;
+  const cy = y + tile * (onWall ? 0.45 : 0.5);
+  const pulse = 0.85 + 0.15 * Math.sin(ambientTime * 3.5);
+
+  // Warm ambient golden glow
+  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, tile * 0.82);
+  glow.addColorStop(0, `rgba(251, 191, 36, ${0.42 * pulse})`);
+  glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, tile * 0.82, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (!onWall) {
+    ctx.fillStyle = '#533B2C';
+    ctx.beginPath();
+    ctx.arc(cx, cy + tile * 0.2, tile * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Silk lantern body
+  ctx.fillStyle = '#F59E0B';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, tile * 0.26, tile * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#B45309';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Inner warm filament highlight
+  ctx.fillStyle = '#FEF3C7';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, tile * 0.12, tile * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Top & bottom gold caps
+  ctx.fillStyle = '#991B1B';
+  ctx.fillRect(cx - tile * 0.11, cy - tile * 0.24, tile * 0.22, tile * 0.06);
+  ctx.fillRect(cx - tile * 0.11, cy + tile * 0.18, tile * 0.22, tile * 0.06);
+}
+
+function drawAltarThanTai(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  tile: number,
+  rotation: FurnitureRotation,
+  ambientTime: number,
+) {
+  const cx = x + tile * 0.5;
+  const cy = y + tile * 0.52;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((rotation * Math.PI) / 180);
+
+  const s = tile * 0.78;
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.24)';
+  drawRoundedRect(ctx, -s / 2 + 2, -s / 2 + 4, s, s, 6);
+  ctx.fill();
+
+  // Lacquered vermilion & gold wooden shrine
+  drawRoundedRect(ctx, -s / 2, -s / 2, s, s, 6);
+  ctx.fillStyle = '#991B1B';
+  ctx.fill();
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Inner gold shrine halo
+  const pulse = 0.65 + 0.35 * Math.sin(ambientTime * 4);
+  ctx.fillStyle = `rgba(252, 211, 77, ${0.28 * pulse})`;
+  drawRoundedRect(ctx, -s * 0.36, -s * 0.34, s * 0.72, s * 0.52, 4);
+  ctx.fill();
+
+  // Two tiny figurines (Ông Địa & Thần Tài)
+  ctx.fillStyle = '#FDE68A';
+  ctx.beginPath();
+  ctx.arc(-s * 0.16, -s * 0.12, s * 0.11, 0, Math.PI * 2);
+  ctx.arc(s * 0.16, -s * 0.12, s * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Incense bowl with glowing ember dot
+  ctx.fillStyle = '#D97706';
+  ctx.beginPath();
+  ctx.arc(0, s * 0.22, s * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#EF4444';
+  ctx.beginPath();
+  ctx.arc(0, s * 0.22, s * 0.045, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawNeonSign(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tile: number,
+  onWall: boolean,
+  ambientTime: number,
+) {
+  const pad = tile * 0.1;
+  const nx = x + pad;
+  const ny = y + (onWall ? tile * 0.16 : pad);
+  const nw = w - pad * 2;
+  const nh = onWall ? tile * 0.62 : h - pad * 2;
+  const isVertical = nw < nh;
+  const pulse = 0.8 + 0.2 * Math.sin(ambientTime * 5);
+
+  ctx.save();
+  // Outer neon glow
+  ctx.shadowColor = '#EC4899';
+  ctx.shadowBlur = 12 * pulse;
+
+  drawRoundedRect(ctx, nx, ny, nw, nh, 7);
+  ctx.fillStyle = '#1E1B2E';
+  ctx.fill();
+  ctx.strokeStyle = `rgba(244, 114, 182, ${pulse})`;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.shadowColor = '#22D3EE';
+  ctx.shadowBlur = 8 * pulse;
+  ctx.fillStyle = '#67E8F9';
+  ctx.font = `800 ${Math.round(tile * (isVertical ? 0.18 : 0.22))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(isVertical ? 'NEON' : 'CƠM TẤM', nx + nw / 2, ny + nh / 2);
+  ctx.restore();
+}
+
 function drawServedPlateOnTable(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -965,7 +1824,6 @@ function drawServedPlateOnTable(
   r: number,
   items: MenuItemId[],
 ) {
-  // White ceramic plate
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -974,32 +1832,27 @@ function drawServedPlateOnTable(
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Broken rice mound
   ctx.fillStyle = '#FAF6EE';
   ctx.beginPath();
   ctx.arc(cx - r * 0.12, cy + r * 0.08, r * 0.52, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sườn nướng
   if (items.includes('suon')) {
     ctx.fillStyle = '#B94E1E';
     ctx.beginPath();
     ctx.ellipse(cx + r * 0.22, cy - r * 0.1, r * 0.42, r * 0.28, -0.2, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Bì
   if (items.includes('bi')) {
     ctx.fillStyle = '#D9A76A';
     ctx.beginPath();
     ctx.arc(cx - r * 0.35, cy - r * 0.25, r * 0.22, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Chả trứng
   if (items.includes('cha')) {
     ctx.fillStyle = '#E5A93B';
     ctx.fillRect(cx - r * 0.15, cy - r * 0.48, r * 0.32, r * 0.24);
   }
-  // Ốp la
   if (items.includes('opla')) {
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
@@ -1010,21 +1863,18 @@ function drawServedPlateOnTable(
     ctx.arc(cx - r * 0.1, cy + r * 0.3, r * 0.11, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Mỡ hành
   if (items.includes('mohanh')) {
     ctx.fillStyle = '#2E7D32';
     ctx.beginPath();
     ctx.arc(cx - r * 0.12, cy + r * 0.05, r * 0.15, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Đồ chua
   if (items.includes('dochua')) {
     ctx.fillStyle = '#EA580C';
     ctx.beginPath();
     ctx.arc(cx + r * 0.42, cy + r * 0.32, r * 0.14, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Side bowl of Canh khổ qua
   if (items.includes('canh')) {
     ctx.fillStyle = '#F8FAFC';
     ctx.beginPath();
@@ -1053,7 +1903,6 @@ function drawCustomer(
   const cy = c.y * tile + bob;
   const r = tile * 0.3;
 
-  // Selection pulse ring beneath customer
   if (isSelected && c.status === 'seated') {
     const pulse = 1 + 0.08 * Math.sin(state.ambientTime * 7);
     ctx.strokeStyle = '#D4841A';
@@ -1069,13 +1918,11 @@ function drawCustomer(
     ctx.stroke();
   }
 
-  // Soft shadow
   ctx.fillStyle = 'rgba(28, 22, 16, 0.22)';
   ctx.beginPath();
   ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Rounded shoulders (shirt)
   ctx.fillStyle = c.persona.shirtColor;
   ctx.beginPath();
   ctx.ellipse(cx, cy + r * 0.22, r * 1.05, r * 0.72, 0, 0, Math.PI * 2);
@@ -1084,7 +1931,6 @@ function drawCustomer(
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Head
   ctx.fillStyle = c.persona.skinColor;
   ctx.beginPath();
   ctx.arc(cx, cy - r * 0.28, r * 0.68, 0, Math.PI * 2);
@@ -1093,7 +1939,6 @@ function drawCustomer(
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Hair cap
   ctx.fillStyle = c.persona.hairColor;
   ctx.beginPath();
   ctx.arc(cx, cy - r * 0.36, r * 0.68, Math.PI * 1.05, Math.PI * 1.95);
@@ -1101,14 +1946,12 @@ function drawCustomer(
   ctx.closePath();
   ctx.fill();
 
-  // Expressive eyes
   ctx.fillStyle = '#231C16';
   ctx.beginPath();
   ctx.arc(cx - r * 0.22, cy - r * 0.16, Math.max(1.5, r * 0.08), 0, Math.PI * 2);
   ctx.arc(cx + r * 0.22, cy - r * 0.16, Math.max(1.5, r * 0.08), 0, Math.PI * 2);
   ctx.fill();
 
-  // Smile or frown mouth
   ctx.strokeStyle = '#5C3A21';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -1119,7 +1962,6 @@ function drawCustomer(
   }
   ctx.stroke();
 
-  // Eating badge
   if (c.status === 'eating') {
     ctx.fillStyle = '#15803D';
     ctx.font = `700 ${Math.round(tile * 0.18)}px "Plus Jakarta Sans", sans-serif`;
@@ -1136,8 +1978,7 @@ function drawCustomerOrderBubble(
   isSelected: boolean,
 ) {
   const cx = c.x * tile;
-  // Place bubble neatly over the table above the seated customer
-  const bubbleY = (c.y - 2.38) * tile;
+  const bubbleY = Math.max(tile * 0.72, (c.y - 2.38) * tile);
 
   const displayItems = c.orderItems
     .filter((id) => id !== 'com')
@@ -1147,15 +1988,13 @@ function drawCustomerOrderBubble(
 
   const bw = tile * 2.35;
   const bh = line2 ? tile * 0.82 : tile * 0.62;
-  const bx = cx - bw / 2;
+  const bx = Math.max(4, cx - bw / 2);
   const by = bubbleY - bh / 2;
 
-  // Bubble shadow
   ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
   drawRoundedRect(ctx, bx + 2, by + 4, bw, bh, 8);
   ctx.fill();
 
-  // Bubble card background
   drawRoundedRect(ctx, bx, by, bw, bh, 8);
   ctx.fillStyle = isSelected ? '#FFFBEB' : '#FAF6EE';
   ctx.fill();
@@ -1167,7 +2006,6 @@ function drawCustomerOrderBubble(
   ctx.lineWidth = isSelected ? 2.6 : 1.8;
   ctx.stroke();
 
-  // Pointer triangle toward customer
   ctx.fillStyle = isSelected ? '#FFFBEB' : '#FAF6EE';
   ctx.beginPath();
   ctx.moveTo(cx - 6, by + bh);
@@ -1176,21 +2014,19 @@ function drawCustomerOrderBubble(
   ctx.closePath();
   ctx.fill();
 
-  // Order text
   ctx.fillStyle = '#231C16';
   ctx.font = `700 ${Math.round(tile * 0.175)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (line2) {
-    ctx.fillText(line1, cx, by + bh * 0.27);
+    ctx.fillText(line1, bx + bw / 2, by + bh * 0.27);
     ctx.fillStyle = '#574C40';
     ctx.font = `600 ${Math.round(tile * 0.155)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(line2, cx, by + bh * 0.56);
+    ctx.fillText(line2, bx + bw / 2, by + bh * 0.56);
   } else {
-    ctx.fillText(line1, cx, by + bh * 0.36);
+    ctx.fillText(line1, bx + bw / 2, by + bh * 0.36);
   }
 
-  // Patience Bar (Green -> Yellow -> Red) with smooth 60fps width
   const ratio = Math.max(0, Math.min(1, c.patience / c.maxPatience));
   const barX = bx + 8;
   const barW = bw - 16;
@@ -1217,8 +2053,14 @@ function drawDaylightTint(
   w: number,
   h: number,
   gameMinutes: number,
+  isMorningPrep: boolean,
 ) {
-  // Morning golden warmth (06:30–08:30), clear midday, warm amber evening (17:30–21:00)
+  if (isMorningPrep) {
+    ctx.fillStyle = 'rgba(255, 224, 178, 0.06)';
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
+
   if (gameMinutes < 8 * 60 + 30) {
     const t = 1 - (gameMinutes - ECONOMY_CONFIG.dayStartMinute) / 120;
     ctx.fillStyle = `rgba(255, 200, 120, ${Math.max(0, t * 0.09)})`;

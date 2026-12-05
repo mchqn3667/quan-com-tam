@@ -1,4 +1,4 @@
-import { Pause, Play, Star, Volume2, VolumeX } from 'lucide-react';
+import { Pause, Play, Sparkles, Star, Volume2, VolumeX } from 'lucide-react';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 
@@ -8,6 +8,8 @@ export function TopHud() {
   const peakLabel = useGameStore((s) => s.peakLabel);
   const cash = useGameStore((s) => s.cash);
   const reputation = useGameStore((s) => s.reputation);
+  const ambiancePoints = useGameStore((s) => s.ambiancePoints);
+  const shopEffects = useGameStore((s) => s.shopEffects);
   const phase = useGameStore((s) => s.phase);
   const speed = useGameStore((s) => s.speed);
   const muted = useGameStore((s) => s.muted);
@@ -16,6 +18,12 @@ export function TopHud() {
   const toggleMute = useGameStore((s) => s.toggleMute);
 
   const isPaused = phase === 'PAUSED';
+  const isPrep = phase === 'MORNING_PREP';
+
+  const ambianceTooltip =
+    shopEffects.ambianceTiers > 0
+      ? `Thẩm mỹ ${ambiancePoints} điểm (Cấp ${shopEffects.ambianceTiers}): +${Math.round(shopEffects.ambiancePatienceBonus * 100)}% kiên nhẫn, +${Math.round(shopEffects.ambianceTipBonus * 100)}% tiền tip, +${Math.round(shopEffects.ambianceFullToppingBonus * 100)}% Suất Đặc Biệt`
+      : 'Mỗi 20 điểm Thẩm Mỹ cộng +5% kiên nhẫn, +4% tiền tip và +3% Suất Đặc Biệt';
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2.5 text-[#F6F1E7] sm:px-6">
@@ -35,19 +43,28 @@ export function TopHud() {
           <span className="font-mono-num text-base font-bold text-[#FCD34D]">
             {formatGameTime(displayMinute)}
           </span>
-          {peakLabel && (
+          {isPrep ? (
             <>
               <span aria-hidden="true" className="text-[#786C5E]">
                 ·
               </span>
-              <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
+              <span className="text-xs font-semibold text-[#FBBF24]">Chuẩn bị sáng</span>
             </>
+          ) : (
+            peakLabel && (
+              <>
+                <span aria-hidden="true" className="text-[#786C5E]">
+                  ·
+                </span>
+                <span className="text-xs font-semibold text-[#FB923C]">Giờ cao điểm x2 khách</span>
+              </>
+            )
           )}
         </div>
       </div>
 
-      {/* Center: Cash & Reputation (clean unboxed metrics with tabular-nums) */}
-      <div className="flex items-center gap-5 text-sm whitespace-nowrap">
+      {/* Center: Cash, Reputation & Ambiance Score */}
+      <div className="flex flex-wrap items-center gap-4 text-sm whitespace-nowrap sm:gap-5">
         <div className="flex items-baseline gap-2">
           <span className="text-xs text-[#A89B8B]">Ngân quỹ</span>
           <span
@@ -68,6 +85,26 @@ export function TopHud() {
           </span>
           <span className="text-xs text-[#A89B8B]">/ 5.0 sao</span>
         </div>
+
+        <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
+
+        <div
+          className="flex items-center gap-1.5 cursor-help"
+          title={ambianceTooltip}
+        >
+          <Sparkles className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
+          <span className="text-xs text-[#A89B8B]">Thẩm mỹ</span>
+          <span className="font-mono-num text-base font-bold text-[#FDE68A]">
+            {ambiancePoints}
+          </span>
+          <span className="text-xs text-[#A89B8B]">đ</span>
+          {shopEffects.ambianceTiers > 0 && (
+            <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
+              +{Math.round(shopEffects.ambiancePatienceBonus * 100)}% KN · +
+              {Math.round(shopEffects.ambianceTipBonus * 100)}% Tip
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute */}
@@ -79,8 +116,9 @@ export function TopHud() {
         >
           <button
             type="button"
+            disabled={isPrep}
             onClick={togglePause}
-            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
+            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
               isPaused
                 ? 'bg-[#C84B24] text-white'
                 : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
@@ -102,9 +140,10 @@ export function TopHud() {
 
           <button
             type="button"
+            disabled={isPrep}
             onClick={() => setSpeed(1)}
-            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
-              !isPaused && speed === 1
+            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              !isPaused && !isPrep && speed === 1
                 ? 'bg-[#1F5E55] text-white'
                 : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
             }`}
@@ -114,9 +153,10 @@ export function TopHud() {
 
           <button
             type="button"
+            disabled={isPrep}
             onClick={() => setSpeed(2)}
-            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] ${
-              !isPaused && speed === 2
+            className={`h-8 rounded-md px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              !isPaused && !isPrep && speed === 2
                 ? 'bg-[#D4841A] text-[#1C1815]'
                 : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
             }`}

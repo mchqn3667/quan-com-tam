@@ -12,12 +12,13 @@ export function GrillPanel() {
   const grills = useGameStore((s) => s.grills);
   const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
   const upgrades = useGameStore((s) => s.upgrades);
+  const furniture = useGameStore((s) => s.furniture);
   const interactGrill = useGameStore((s) => s.interactGrill);
 
   const barRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pctRefs = useRef<Record<string, HTMLSpanElement | null>>({});
 
-  const trayCapacity = getWarmingTrayCapacity(upgrades);
+  const trayCapacity = getWarmingTrayCapacity(upgrades, furniture);
   const hasHoney = upgrades.includes('honey_marinade');
   const goldenStart = hasHoney
     ? ECONOMY_CONFIG.grillZones.honeyGoldenStart
@@ -75,7 +76,11 @@ export function GrillPanel() {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div
+        className={`grid grid-cols-3 gap-2 ${
+          grills.length > 3 ? 'max-h-[220px] overflow-y-auto pr-0.5' : ''
+        }`}
+      >
         {grills.map((g) => {
           const statusLabel =
             g.status === 'empty'

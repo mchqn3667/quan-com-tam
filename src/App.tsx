@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { BuildToolbar } from './components/BuildToolbar';
 import { DaySummaryModal } from './components/DaySummaryModal';
 import { GrillPanel } from './components/GrillPanel';
 import { GameOverModal, PauseModal } from './components/PauseAndGameOverModal';
@@ -40,6 +41,25 @@ export default function App() {
         return;
       }
 
+      if (state.phase === 'MORNING_PREP') {
+        if (e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          state.rotateBuild();
+        } else if (e.key === 'b' || e.key === 'B') {
+          e.preventDefault();
+          state.toggleBuildMode();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          state.cancelBuildAction();
+        } else if (e.key === 'Delete' || e.key === 'Backspace') {
+          if (state.selectedFurnitureId && !state.movingFurnitureId) {
+            e.preventDefault();
+            state.sellPlacedFurniture(state.selectedFurnitureId);
+          }
+        }
+        return;
+      }
+
       if (state.phase === 'PAUSED') {
         if (e.key === ' ' || e.key === 'Escape') {
           e.preventDefault();
@@ -50,9 +70,12 @@ export default function App() {
 
       if (state.phase !== 'PLAYING') return;
 
-      if (e.key === '1' || e.key === '2' || e.key === '3') {
-        e.preventDefault();
-        state.interactGrillByIndex(Number(e.key) - 1);
+      if (/^[0-9]$/.test(e.key)) {
+        const idx = e.key === '0' ? 9 : Number(e.key) - 1;
+        if (idx < state.grills.length) {
+          e.preventDefault();
+          state.interactGrillByIndex(idx);
+        }
       } else if (e.key === ' ') {
         e.preventDefault();
         state.togglePause();
@@ -91,18 +114,28 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#1C1815]">
       <TopHud />
 
-      {/* Main 2-Zone Split: Cozy Saigon 12x9 Canvas (left) + Operations Panel (right) */}
+      {/* Main 2-Zone Split: Cozy Saigon Dynamic Canvas (left) + Build / Operations Panel (right) */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <main className="min-h-[340px] flex-1 lg:min-h-0">
           <ShopCanvas />
         </main>
 
         <aside
-          aria-label="Bảng điều khiển bếp và lắp ráp"
+          aria-label={
+            phase === 'MORNING_PREP'
+              ? 'Bảng chuẩn bị và nâng cấp mặt bằng'
+              : 'Bảng điều khiển bếp và lắp ráp'
+          }
           className="flex max-h-[48vh] w-full flex-col border-t border-[#3A3129] bg-[#F6F2EA] lg:max-h-none lg:w-[410px] lg:shrink-0 lg:border-t-0 lg:border-l xl:w-[430px]"
         >
-          <GrillPanel />
-          <PrepStation />
+          {phase === 'MORNING_PREP' ? (
+            <BuildToolbar />
+          ) : (
+            <>
+              <GrillPanel />
+              <PrepStation />
+            </>
+          )}
         </aside>
       </div>
 

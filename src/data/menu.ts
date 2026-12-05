@@ -116,6 +116,7 @@ export const ECONOMY_CONFIG = {
   upgradedWarmingTrayCapacity: 6,
   goldenTipMultiplier: 1.2,
   baseTipRate: 0.12,
+  prepStartMinute: 5 * 60 + 30, // 05:30
   dayStartMinute: 6 * 60 + 30, // 06:30
   dayEndMinute: 21 * 60, // 21:00
   /** 870 game minutes / 150 real seconds (~2.5 min at 1x) = 5.8 game min per real sec */
@@ -212,6 +213,8 @@ export interface GridFixture {
 export interface TableEntity {
   id: string;
   label: string;
+  variant?: 'table_inox' | 'table_vintage';
+  rotation?: 0 | 90 | 180 | 270;
   x: number;
   y: number;
   width: number;
@@ -219,6 +222,8 @@ export interface TableEntity {
   /** Grid coordinate where the customer sits */
   seatX: number;
   seatY: number;
+  /** Grid cell index used by A* and BFS layout validation */
+  seatTile?: { x: number; y: number };
   /** Grid coordinate where the served plate rests */
   plateX: number;
   plateY: number;
@@ -426,10 +431,21 @@ const ORDER_NOTES = {
   simple: 'Ăn đơn giản vậy thôi, cảm ơn quán.',
 };
 
-export function generateRandomOrder(day: number): {
+export function generateRandomOrder(
+  day: number,
+  fullToppingBonus = 0,
+): {
   items: MenuItemId[];
   note: string;
 } {
+  // Ambiance bonus increases chance of ordering a Full Topping Special
+  if (fullToppingBonus > 0 && Math.random() < Math.min(0.65, fullToppingBonus)) {
+    return {
+      items: ['com', 'suon', 'bi', 'cha', 'opla', 'mohanh', 'dochua', 'canh'],
+      note: ORDER_NOTES.fullCombo,
+    };
+  }
+
   const items: MenuItemId[] = ['com'];
   const r = Math.random();
 
