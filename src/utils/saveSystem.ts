@@ -21,6 +21,11 @@ import {
 } from '../data/menu';
 import { clampStaffLevel, normalizeStaffRole } from '../engine/staffAI';
 import {
+  CAT_SKIN_MAP,
+  FREE_CAT_SKIN_IDS,
+  getDefaultSkinForRole,
+} from '../data/catSkins';
+import {
   AchievementId,
   ACHIEVEMENT_MAP,
   CareerStats,
@@ -49,6 +54,8 @@ export interface SavePayloadV1 {
   careerStats?: CareerStats;
   unlockedAchievements?: AchievementId[];
   claimedAchievements?: AchievementId[];
+  unlockedCatSkins?: string[];
+  ownerCatSkinId?: string;
   activeBranchId: BranchId;
   branches: Record<BranchId, BranchRuntimeData>;
   upgrades: UpgradeId[];
@@ -87,6 +94,7 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
       carryingItems: null,
       carryingDrink: null,
       workProgress: 0,
+      happyTimer: 0,
       path: [],
       pathIndex: 0,
     })),
@@ -113,6 +121,8 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     careerStats: { ...state.careerStats },
     unlockedAchievements: [...state.unlockedAchievements],
     claimedAchievements: [...state.claimedAchievements],
+    unlockedCatSkins: [...state.unlockedCatSkins],
+    ownerCatSkinId: state.ownerCatSkinId,
     activeBranchId: state.activeBranchId,
     branches,
     upgrades: [...state.upgrades],
@@ -238,19 +248,27 @@ export function parseAndValidateSave(
       branchId: branchDef.id,
       unlocked: Boolean(bObj.unlocked),
       hasManager: Boolean(bObj.hasManager),
-      staff: (bObj.staff as Record<string, unknown>[]).map((s) => ({
-        ...(s as unknown as BranchRuntimeData['staff'][number]),
-        role: normalizeStaffRole(String(s.role ?? 'assistant_chef')),
-        level: clampStaffLevel(Number(s.level ?? 1)),
-        fsmState: 'IDLE',
-        cleaningTableId: null,
-        carryingOrderId: null,
-        carryingItems: null,
-        carryingDrink: null,
-        workProgress: 0,
-        path: [],
-        pathIndex: 0,
-      })),
+      staff: (bObj.staff as Record<string, unknown>[]).map((s) => {
+        const normRole = normalizeStaffRole(String(s.role ?? 'assistant_chef'));
+        const rawSkin = typeof s.skinId === 'string' && s.skinId in CAT_SKIN_MAP
+          ? s.skinId
+          : getDefaultSkinForRole(normRole);
+        return {
+          ...(s as unknown as BranchRuntimeData['staff'][number]),
+          role: normRole,
+          skinId: rawSkin,
+          level: clampStaffLevel(Number(s.level ?? 1)),
+          fsmState: 'IDLE',
+          cleaningTableId: null,
+          carryingOrderId: null,
+          carryingItems: null,
+          carryingDrink: null,
+          workProgress: 0,
+          happyTimer: 0,
+          path: [],
+          pathIndex: 0,
+        };
+      }),
     };
   }
 
@@ -387,6 +405,19 @@ export function parseAndValidateSave(
       ? (obj.dailyQuests as DailyQuestState[])
       : rollDailyQuests(obj.day, savedOwnerLevel);
 
+  const rawUnlockedSkins = Array.isArray(obj.unlockedCatSkins)
+    ? (obj.unlockedCatSkins.filter(
+        (id): id is string => typeof id === 'string' && id in CAT_SKIN_MAP,
+      ) as string[])
+    : [];
+  const unlockedCatSkins = Array.from(
+    new Set([...FREE_CAT_SKIN_IDS, ...rawUnlockedSkins]),
+  );
+  const ownerCatSkinId =
+    typeof obj.ownerCatSkinId === 'string' && obj.ownerCatSkinId in CAT_SKIN_MAP
+      ? obj.ownerCatSkinId
+      : 'orange-tabby';
+
   return {
     ok: true,
     data: {
@@ -408,6 +439,8 @@ export function parseAndValidateSave(
       careerStats,
       unlockedAchievements,
       claimedAchievements,
+      unlockedCatSkins,
+      ownerCatSkinId,
       activeBranchId,
       branches: sanitizedBranches,
       upgrades: Array.isArray(obj.upgrades) ? (obj.upgrades as UpgradeId[]) : [],

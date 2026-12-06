@@ -40,6 +40,11 @@ import {
   getTableGeometry,
 } from '../data/furniture';
 import {
+  CAT_SKIN_MAP,
+  FREE_CAT_SKIN_IDS,
+  getDefaultSkinForRole,
+} from '../data/catSkins';
+import {
   ActiveCampaignState,
   BRAND_UPGRADES,
   BrandUpgradeId,
@@ -291,6 +296,8 @@ export interface GameStoreState {
   // Phase 3: AI Staff, Owner Cat, Fat Dog Mascot & Customer Groups
   staff: StaffMemberEntity[];
   ownerCat: OwnerCatEntity;
+  ownerCatSkinId: string;
+  unlockedCatSkins: string[];
   fatDog: FatDogEntity;
   readyPlates: ReadyPlateOrder[];
   dailyEvent: DailyEventInfo;
@@ -423,6 +430,8 @@ export interface GameStoreState {
   dismissLevelUpModal: () => void;
   dismissAchievementToast: (toastId: string) => void;
   petFatDog: () => void;
+  unlockCatSkin: (skinId: string) => boolean;
+  equipCatSkin: (targetId: 'owner' | string, skinId: string) => void;
 
   // 60fps Engine Tick
   stepSimulation: (dt: number) => void;
@@ -1031,7 +1040,11 @@ function getRequiredPlateIngredients(draft: MenuItemId[]): IngredientId[] {
   return list;
 }
 
-function buildShopMascots(fixtures: GridFixture[], pathGrid: PathGrid) {
+function buildShopMascots(
+  fixtures: GridFixture[],
+  pathGrid: PathGrid,
+  ownerCatSkinId = 'orange-tabby',
+) {
   const counter = fixtures.find((f) => f.type === 'counter');
   const door = fixtures.find((f) => f.type === 'door');
   const counterPos: GridPoint = counter
@@ -1042,7 +1055,7 @@ function buildShopMascots(fixtures: GridFixture[], pathGrid: PathGrid) {
     : { x: Math.floor(pathGrid.width / 2), y: pathGrid.height - 1 };
 
   return {
-    ownerCat: createInitialOwnerCat({ counterPos, pathGrid }),
+    ownerCat: createInitialOwnerCat({ counterPos, pathGrid, skinId: ownerCatSkinId }),
     fatDog: createInitialFatDog({ doorPos, pathGrid }),
   };
 }
@@ -1056,6 +1069,7 @@ function directOwnerCat(
     carryingDrink?: DrinkId | null;
     pendingCleanTableId?: string | null;
     waitTimer?: number;
+    happyTimer?: number;
   },
 ): OwnerCatEntity {
   const path = buildStaffWaypoints(
@@ -1072,6 +1086,7 @@ function directOwnerCat(
     pathIndex: 0,
     waitTimer: opts?.waitTimer ?? 0.65,
     actionAnimTimer: 0.85,
+    happyTimer: opts?.happyTimer ?? state.ownerCat.happyTimer,
     carryingItems: opts?.carryingItems ?? null,
     carryingDrink: opts?.carryingDrink ?? null,
     pendingCleanTableId: opts?.pendingCleanTableId ?? null,
@@ -1145,6 +1160,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   staff: [],
   ownerCat: initialMascots.ownerCat,
+  ownerCatSkinId: 'orange-tabby',
+  unlockedCatSkins: [...FREE_CAT_SKIN_IDS],
   fatDog: initialMascots.fatDog,
   readyPlates: [],
   dailyEvent: DAILY_EVENTS_CATALOG.sunny,
@@ -1252,7 +1269,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       drinkInventory: getStarterDrinkInventory(),
       marketPrices: generateMorningMarketPrices(1.0),
       staff: [],
-      ...buildShopMascots(derived.fixtures, derived.pathGrid),
+      ownerCatSkinId: 'orange-tabby',
+      unlockedCatSkins: [...FREE_CAT_SKIN_IDS],
+      ...buildShopMascots(derived.fixtures, derived.pathGrid, 'orange-tabby'),
       readyPlates: [],
       dailyEvent: DAILY_EVENTS_CATALOG.sunny,
       isPowerOutageActive: false,
@@ -1429,7 +1448,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       drinkInventory: { ...(saveData.drinkInventory ?? getStarterDrinkInventory()) },
       marketPrices: { ...saveData.marketPrices },
       staff: positionedStaff,
-      ...buildShopMascots(derived.fixtures, derived.pathGrid),
+      ownerCatSkinId: saveData.ownerCatSkinId ?? 'orange-tabby',
+      unlockedCatSkins: saveData.unlockedCatSkins
+        ? Array.from(new Set([...FREE_CAT_SKIN_IDS, ...saveData.unlockedCatSkins]))
+        : [...FREE_CAT_SKIN_IDS],
+      ...buildShopMascots(
+        derived.fixtures,
+        derived.pathGrid,
+        saveData.ownerCatSkinId ?? 'orange-tabby',
+      ),
       readyPlates: [],
       dailyEvent,
       isPowerOutageActive: false,
@@ -2249,7 +2276,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cash: state.cash - nextTier.upgradeCost,
       furniture: nextFurniture,
       ...derived,
-      ...buildShopMascots(derived.fixtures, derived.pathGrid),
+      ...buildShopMascots(derived.fixtures, derived.pathGrid, state.ownerCatSkinId),
       branches: snapshotActiveBranch(state, {
         expansionLevel: nextTier.level,
         gridWidth: nextTier.gridWidth,
@@ -2729,6 +2756,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       id: `staff-${role}-${nextEntityId++}`,
       role,
       name: `${def.name} #${sameRoleCount + 1}`,
+      skinId: getDefaultSkinForRole(role),
       level: 1,
       dailySalary: def.dailySalary,
       x: 2,
@@ -2741,6 +2769,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       carryingItems: null,
       carryingDrink: null,
       workProgress: 0,
+      happyTimer: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.3,
@@ -2985,7 +3014,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       furniture: targetData.furniture,
       staff: positionedStaff,
       ...derived,
-      ...buildShopMascots(derived.fixtures, derived.pathGrid),
+      ...buildShopMascots(derived.fixtures, derived.pathGrid, state.ownerCatSkinId),
       warmingTrayCount: Math.min(maxCap, 1),
       placingFurnitureId: null,
       selectedFurnitureId: null,
@@ -3084,7 +3113,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       layoutValidation: validation,
       tables: cleanTables,
       staff: positionedStaff,
-      ...buildShopMascots(state.fixtures, state.pathGrid),
+      ...buildShopMascots(state.fixtures, state.pathGrid, state.ownerCatSkinId),
       readyPlates: [],
       tutorialStep: nextTutorialStep,
       mobileTab:
@@ -3247,6 +3276,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state,
         'TEND_GRILL',
         { x: target.x + 0.5, y: target.y + 1.2 },
+        { happyTimer: 1.5 },
       );
 
       const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
@@ -3507,7 +3537,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       grills: nextGrills,
       ownerCat: gAnchor
-        ? directOwnerCat(state, 'TEND_GRILL', { x: gAnchor.x + 0.5, y: gAnchor.y + 1.2 })
+        ? directOwnerCat(
+            state,
+            'TEND_GRILL',
+            { x: gAnchor.x + 0.5, y: gAnchor.y + 1.2 },
+            { happyTimer: 1.5 },
+          )
         : state.ownerCat,
       warmingTrayCount: nextTray,
       cash: prog.cash,
@@ -3591,7 +3626,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state,
         'CLEAN_TABLE',
         { x: table.seatX, y: table.seatY },
-        { pendingCleanTableId: table.id },
+        { pendingCleanTableId: table.id, happyTimer: 1.5 },
       ),
       cash: prog.cash,
       inventory: prog.inventory,
@@ -4203,7 +4238,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         state,
         'DELIVER_ORDER',
         { x: customer.x, y: customer.y },
-        { carryingItems: [...draft], carryingDrink: usedDrink, waitTimer: 0.75 },
+        {
+          carryingItems: [...draft],
+          carryingDrink: usedDrink,
+          waitTimer: 0.75,
+          happyTimer: 1.6,
+        },
       ),
       inventory: prog.inventory,
       drinkInventory: nextDrinks,
@@ -4400,6 +4440,84 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
+  unlockCatSkin: (skinId) => {
+    const state = get();
+    if (!(skinId in CAT_SKIN_MAP)) return false;
+    const def = CAT_SKIN_MAP[skinId as keyof typeof CAT_SKIN_MAP];
+    if (state.unlockedCatSkins.includes(skinId)) return true;
+
+    if (state.cash < def.cost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn mở khóa skin ${def.name} (cần ${formatVND(def.cost)}).`,
+        },
+      });
+      return false;
+    }
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - def.cost,
+      unlockedCatSkins: [...state.unlockedCatSkins, skinId],
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã mở khóa vĩnh viễn skin ${def.name}!`,
+      },
+    });
+    saveGameToStorage(get());
+    return true;
+  },
+
+  equipCatSkin: (targetId, skinId) => {
+    const state = get();
+    if (!(skinId in CAT_SKIN_MAP)) return;
+    if (!state.unlockedCatSkins.includes(skinId)) {
+      soundEngine.playError();
+      return;
+    }
+
+    const def = CAT_SKIN_MAP[skinId as keyof typeof CAT_SKIN_MAP];
+    soundEngine.playPop(620);
+
+    if (targetId === 'owner') {
+      set({
+        ownerCatSkinId: skinId,
+        ownerCat: {
+          ...state.ownerCat,
+          skinId,
+          happyTimer: 1.4,
+        },
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'success',
+          message: `Mèo Chủ Quán đã thay ngoại trang: ${def.name}!`,
+        },
+      });
+      saveGameToStorage(get());
+      return;
+    }
+
+    const exists = state.staff.some((s) => s.id === targetId);
+    if (!exists) return;
+    const nextStaff = state.staff.map((s) =>
+      s.id === targetId ? { ...s, skinId, happyTimer: 1.4 } : s,
+    );
+    set({
+      staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã đổi ngoại trang nhân viên thành ${def.name}!`,
+      },
+    });
+    saveGameToStorage(get());
+  },
+
   buyUpgrade: (upgradeId) => {
     const state = get();
     const upgrade = SHOP_UPGRADES.find((u) => u.id === upgradeId);
@@ -4487,7 +4605,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
       ),
       staff: resetStaff,
-      ...buildShopMascots(state.fixtures, state.pathGrid),
+      ...buildShopMascots(state.fixtures, state.pathGrid, state.ownerCatSkinId),
       readyPlates: [],
       warmingTrayCount: Math.min(maxCap, 1),
       activeCampaigns: nextCampaigns,
@@ -4568,6 +4686,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const cat = state.ownerCat;
       if (cat.actionAnimTimer > 0) {
         cat.actionAnimTimer = Math.max(0, cat.actionAnimTimer - rawDt);
+      }
+      if (cat.happyTimer > 0) {
+        cat.happyTimer = Math.max(0, cat.happyTimer - rawDt);
       }
       const catTarget = cat.path[cat.pathIndex];
       if (catTarget) {
@@ -4895,6 +5016,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
 
     for (const member of state.staff) {
+      if (member.happyTimer > 0) {
+        member.happyTimer = Math.max(0, member.happyTimer - dt);
+      }
       const role = normalizeStaffRole(member.role);
 
       if (role === 'assistant_chef') {
@@ -4922,6 +5046,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           nextTrayCount += 1;
           simXp += XP_REWARDS.goldenPorkPickup;
           simGolden += 1;
+          member.happyTimer = 1.5;
           soundEngine.playPickUpPork();
           spawnParticleBurst(
             state.particles,
@@ -4976,6 +5101,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               tablesMutated = true;
               simXp += XP_REWARDS.cleanTable;
               simCleaned += 1;
+              member.happyTimer = 1.5;
               const repBonus = 0.03 + (member.level - 1) * 0.01;
               nextReputation = Math.min(
                 ECONOMY_CONFIG.maxReputation,
@@ -5161,6 +5287,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               if (cust.isSpecialCombo) simSpecial += 1;
               if (cust.group === 'shipper') simShippers += 1;
               simRevenue += orderPrice;
+              member.happyTimer = 1.5;
               dayStatsMutated = true;
             }
 
@@ -5175,6 +5302,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               tablesMutated = true;
               simXp += XP_REWARDS.cleanTable;
               simCleaned += 1;
+              member.happyTimer = 1.5;
               if (isTutorialProtection && tutorialStepOverride === 5) {
                 tutorialStepOverride = 6;
               }

@@ -1,3 +1,4 @@
+import { getDefaultSkinForRole } from '../data/catSkins';
 import { DrinkId, MenuItemId } from '../data/menu';
 import { GridPoint, PathGrid, buildCustomerWaypoints } from './pathfinding';
 
@@ -96,6 +97,7 @@ export interface StaffMemberEntity {
   id: string;
   role: StaffRole;
   name: string;
+  skinId: string;
   level: StaffLevel;
   dailySalary: number;
   // Runtime simulation fields (mutated at 60fps in-place)
@@ -109,6 +111,7 @@ export interface StaffMemberEntity {
   carryingItems: MenuItemId[] | null;
   carryingDrink: DrinkId | null;
   workProgress: number; // 0..1 action progress bar
+  happyTimer: number;
   path: GridPoint[];
   pathIndex: number;
   actionCooldown: number;
@@ -190,6 +193,7 @@ export function getStaffHomePositions(params: {
     return {
       ...s,
       role: normalizedRole,
+      skinId: s.skinId || getDefaultSkinForRole(normalizedRole),
       level: clampStaffLevel(s.level),
       x: home.x,
       y: home.y,
@@ -201,6 +205,7 @@ export function getStaffHomePositions(params: {
       carryingItems: null,
       carryingDrink: null,
       workProgress: 0,
+      happyTimer: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.4,
@@ -234,6 +239,7 @@ export type OwnerCatTask =
 export interface OwnerCatEntity {
   id: 'owner-cat';
   name: string;
+  skinId: string;
   x: number;
   y: number;
   homeX: number;
@@ -246,6 +252,7 @@ export interface OwnerCatEntity {
   walkPhase: number;
   waitTimer: number;
   actionAnimTimer: number;
+  happyTimer: number;
   carryingItems: MenuItemId[] | null;
   carryingDrink: DrinkId | null;
   pendingCleanTableId: string | null;
@@ -278,8 +285,9 @@ export interface FatDogEntity {
 export function createInitialOwnerCat(params: {
   counterPos: GridPoint;
   pathGrid: PathGrid;
+  skinId?: string;
 }): OwnerCatEntity {
-  const { counterPos, pathGrid } = params;
+  const { counterPos, pathGrid, skinId = 'orange-tabby' } = params;
   const cx = Math.min(pathGrid.width - 1, Math.max(0, counterPos.x + 1));
   const cy = Math.min(pathGrid.height - 1, Math.max(1, counterPos.y + 2));
   const home = pathGrid.walkable[cy]?.[cx]
@@ -288,6 +296,7 @@ export function createInitialOwnerCat(params: {
   return {
     id: 'owner-cat',
     name: 'Mèo Chủ Quán',
+    skinId,
     x: home.x,
     y: home.y,
     homeX: home.x,
@@ -300,6 +309,7 @@ export function createInitialOwnerCat(params: {
     walkPhase: 0,
     waitTimer: 0.6,
     actionAnimTimer: 0,
+    happyTimer: 0,
     carryingItems: null,
     carryingDrink: null,
     pendingCleanTableId: null,

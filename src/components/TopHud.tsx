@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  Cat,
   MapPin,
   Pause,
   Play,
@@ -18,11 +19,14 @@ import { useGameStore } from '../store/useGameStore';
 import { ChainModal } from './ChainModal';
 import { QuestModal } from './QuestModal';
 import { SettingsModal } from './SettingsModal';
+import { SkinModal } from './SkinModal';
 
 export function TopHud() {
   const [chainOpen, setChainOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [skinOpen, setSkinOpen] = useState(false);
+  const wasPlayingOnSkinOpen = useRef(false);
 
   const day = useGameStore((s) => s.day);
   const ownerLevel = useGameStore((s) => s.ownerLevel);
@@ -43,8 +47,25 @@ export function TopHud() {
   const speed = useGameStore((s) => s.speed);
   const muted = useGameStore((s) => s.muted);
   const togglePause = useGameStore((s) => s.togglePause);
+  const autoPauseOnBlur = useGameStore((s) => s.autoPauseOnBlur);
   const setSpeed = useGameStore((s) => s.setSpeed);
   const toggleMute = useGameStore((s) => s.toggleMute);
+
+  const handleOpenSkin = () => {
+    wasPlayingOnSkinOpen.current = phase === 'PLAYING';
+    if (phase === 'PLAYING') {
+      autoPauseOnBlur();
+    }
+    setSkinOpen(true);
+  };
+
+  const handleCloseSkin = () => {
+    setSkinOpen(false);
+    if (wasPlayingOnSkinOpen.current && useGameStore.getState().phase === 'PAUSED') {
+      togglePause();
+    }
+    wasPlayingOnSkinOpen.current = false;
+  };
 
   const isPaused = phase === 'PAUSED';
   const isPrep = phase === 'MORNING_PREP';
@@ -129,6 +150,16 @@ export function TopHud() {
 
           <button
             type="button"
+            onClick={handleOpenSkin}
+            aria-label="Đổi Skin Mèo"
+            title="Đổi Skin Mèo (12 giống)"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] text-[#FDE68A] transition-colors active:bg-[#3B2E24]"
+          >
+            <Cat className="h-4 w-4 text-[#FB923C]" />
+          </button>
+
+          <button
+            type="button"
             disabled={isPrep}
             onClick={togglePause}
             aria-label={isPaused ? 'Tiếp tục' : 'Tạm dừng'}
@@ -139,22 +170,6 @@ export function TopHud() {
             }`}
           >
             {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setQuestOpen(true)}
-            aria-label="Nhiệm vụ & Thành tích"
-            title="Nhiệm vụ hằng ngày & Thành tích toàn chuỗi"
-            className="relative flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
-          >
-            <Trophy className="h-4 w-4" />
-            <span className="hidden lg:inline">Nhiệm vụ</span>
-            {unclaimedCount > 0 && (
-              <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[10px] font-extrabold text-white">
-                {unclaimedCount}
-              </span>
-            )}
           </button>
 
           <button
@@ -358,6 +373,18 @@ export function TopHud() {
 
           <button
             type="button"
+            onClick={handleOpenSkin}
+            aria-label="Đổi Skin Mèo"
+            title="Tủ Skin Mèo (12 giống mèo Chibi Mochi)"
+            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] px-2.5 text-xs font-bold text-[#FDE68A] transition-colors hover:border-[#FBBF24] hover:bg-[#3B2E24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+          >
+            <Cat className="h-4 w-4 text-[#FB923C]" />
+            <span className="hidden lg:inline">Skin Mèo</span>
+            <span className="lg:hidden">Skin</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setQuestOpen(true)}
             aria-label="Nhiệm vụ & Thành tích"
             title="Nhiệm vụ hằng ngày & Thành tích toàn chuỗi"
@@ -387,6 +414,7 @@ export function TopHud() {
       {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
       {questOpen && <QuestModal onClose={() => setQuestOpen(false)} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {skinOpen && <SkinModal onClose={handleCloseSkin} />}
     </>
   );
 }

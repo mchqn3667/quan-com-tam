@@ -10,12 +10,12 @@ import {
 } from '../data/furniture';
 import { DRINK_CATALOG, ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
 import { canPlaceFurnitureAt } from './pathfinding';
+import { drawCuteCat } from './catRenderer';
 import {
   FatDogEntity,
   OwnerCatEntity,
   STAFF_CATALOG,
   StaffMemberEntity,
-  StaffRole,
 } from './staffAI';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
 
@@ -2409,344 +2409,6 @@ function drawServedPlateOnTable(
   }
 }
 
-/**
- * Shared Cats & Soup warm hand-drawn Cat renderer for both Mèo Chủ Quán and Hired Staff Cats.
- */
-function drawCatCharacter(
-  ctx: CanvasRenderingContext2D,
-  params: {
-    x: number;
-    y: number;
-    tile: number;
-    ambientTime: number;
-    walkPhase: number;
-    isWalking: boolean;
-    variant: 'owner' | StaffRole;
-    label: string;
-    labelColor?: string;
-    isCleaning?: boolean;
-    isGrilling?: boolean;
-    carryingItems?: MenuItemId[] | null;
-    carryingDrink?: string | null;
-    workProgress?: number;
-  },
-) {
-  const {
-    x,
-    y,
-    tile,
-    ambientTime,
-    walkPhase,
-    isWalking,
-    variant,
-    label,
-    labelColor = '#1C1815',
-    isCleaning = false,
-    isGrilling = false,
-    carryingItems = null,
-    carryingDrink = null,
-    workProgress = 0,
-  } = params;
-
-  const bounce = isWalking ? Math.abs(Math.sin(walkPhase)) * tile * 0.08 : Math.sin(ambientTime * 3) * 0.6;
-  const cx = x * tile;
-  const cy = y * tile - bounce;
-  const r = tile * 0.28;
-
-  // Color palette by cat breed/role
-  const bodyColor =
-    variant === 'owner'
-      ? '#F59E0B'
-      : variant === 'assistant_chef'
-        ? '#FFFDF7'
-        : variant === 'waiter'
-          ? '#1F2937'
-          : '#FEF3C7';
-  const earInner = '#FBCFE8';
-
-  // Ground shadow
-  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
-  ctx.beginPath();
-  ctx.ellipse(x * tile, y * tile + r * 0.85, r * 0.92, r * 0.42, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Swishing curved cat tail
-  const tailSwing = Math.sin(ambientTime * (isWalking ? 9 : 4.2) + walkPhase) * 0.35;
-  ctx.save();
-  ctx.translate(cx - r * 0.72, cy + r * 0.48);
-  ctx.rotate(tailSwing);
-  ctx.strokeStyle = variant === 'janitor' ? '#78350F' : bodyColor;
-  ctx.lineWidth = Math.max(3.5, r * 0.32);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(-r * 0.65, -r * 0.3, -r * 0.5, -r * 0.85);
-  ctx.stroke();
-  ctx.restore();
-
-  // Pear-shaped chubby body
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.32, r * 0.84, r * 0.72, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#29221C';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Breed-specific torso details & uniforms
-  if (variant === 'owner') {
-    // Cream tummy + crimson neck scarf
-    ctx.fillStyle = '#FFFBEB';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.42, r * 0.48, r * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#DC2626';
-    drawRoundedRect(ctx, cx - r * 0.56, cy - r * 0.04, r * 1.12, r * 0.24, 3);
-    ctx.fill();
-  } else if (variant === 'assistant_chef') {
-    // Calico spot + charcoal brown chef apron
-    ctx.fillStyle = '#EA580C';
-    ctx.beginPath();
-    ctx.arc(cx - r * 0.42, cy + r * 0.3, r * 0.24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#57534E';
-    drawRoundedRect(ctx, cx - r * 0.58, cy + r * 0.04, r * 1.16, r * 0.75, 4);
-    ctx.fill();
-  } else if (variant === 'waiter') {
-    // Tuxedo crisp white shirt bib + red bow tie
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.38, r * 0.42, r * 0.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#DC2626';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + r * 0.05);
-    ctx.lineTo(cx - r * 0.24, cy - r * 0.05);
-    ctx.lineTo(cx - r * 0.24, cy + r * 0.15);
-    ctx.closePath();
-    ctx.moveTo(cx, cy + r * 0.05);
-    ctx.lineTo(cx + r * 0.24, cy - r * 0.05);
-    ctx.lineTo(cx + r * 0.24, cy + r * 0.15);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    // Janitor Siamese: dark brown paws + Southern Khăn Rằn Nam Bộ checkered neck bandana
-    ctx.fillStyle = '#78350F';
-    ctx.beginPath();
-    ctx.arc(cx - r * 0.46, cy + r * 0.78, r * 0.18, 0, Math.PI * 2);
-    ctx.arc(cx + r * 0.46, cy + r * 0.78, r * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-    drawRoundedRect(ctx, cx - r * 0.56, cy - r * 0.04, r * 1.12, r * 0.24, 3);
-    ctx.fillStyle = '#1E1B18';
-    ctx.fill();
-    ctx.fillStyle = '#F8FAFC';
-    for (let k = -2; k <= 2; k += 2) {
-      ctx.fillRect(cx + k * r * 0.16 - 1.5, cy, r * 0.14, r * 0.15);
-    }
-  }
-
-  // Oversized cute Cats & Soup head
-  const headY = cy - r * 0.42;
-  const headRx = r * 0.88;
-  const headRy = r * 0.76;
-
-  // Triangular cat ears
-  for (const side of [-1, 1]) {
-    ctx.fillStyle = variant === 'janitor' ? '#78350F' : bodyColor;
-    ctx.beginPath();
-    ctx.moveTo(cx + side * r * 0.34, headY - headRy * 0.65);
-    ctx.lineTo(cx + side * r * 0.86, headY - headRy * 1.18);
-    ctx.lineTo(cx + side * r * 0.82, headY - headRy * 0.2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#29221C';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = earInner;
-    ctx.beginPath();
-    ctx.moveTo(cx + side * r * 0.48, headY - headRy * 0.65);
-    ctx.lineTo(cx + side * r * 0.76, headY - headRy * 0.98);
-    ctx.lineTo(cx + side * r * 0.74, headY - headRy * 0.35);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Head circle
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath();
-  ctx.ellipse(cx, headY, headRx, headRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#29221C';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Head markings
-  if (variant === 'owner') {
-    // Tabby forehead stripes
-    ctx.strokeStyle = '#C2410C';
-    ctx.lineWidth = 1.6;
-    for (const ox of [-r * 0.2, 0, r * 0.2]) {
-      ctx.beginPath();
-      ctx.moveTo(cx + ox, headY - headRy * 0.72);
-      ctx.lineTo(cx + ox, headY - headRy * 0.35);
-      ctx.stroke();
-    }
-  } else if (variant === 'assistant_chef') {
-    ctx.fillStyle = '#451A03';
-    ctx.beginPath();
-    ctx.arc(cx + r * 0.45, headY - r * 0.26, r * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (variant === 'waiter') {
-    // White tuxedo muzzle mask
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.ellipse(cx, headY + r * 0.22, r * 0.48, r * 0.32, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // Siamese chocolate mask center
-    ctx.fillStyle = '#92400E';
-    ctx.beginPath();
-    ctx.ellipse(cx, headY + r * 0.08, r * 0.46, r * 0.35, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Periodic natural eye blink
-  const blinkPhase = (ambientTime + (variant === 'owner' ? 0.5 : 1.7)) % 3.4;
-  const isBlinking = blinkPhase > 3.24;
-  const eyeY = headY - r * 0.02;
-  const eyeXOff = r * 0.34;
-  ctx.strokeStyle = variant === 'waiter' ? '#FFFFFF' : '#1C1917';
-  ctx.fillStyle = '#111827';
-  if (isBlinking) {
-    ctx.lineWidth = 1.8;
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(cx + side * eyeXOff - r * 0.12, eyeY);
-      ctx.lineTo(cx + side * eyeXOff + r * 0.12, eyeY);
-      ctx.stroke();
-    }
-  } else {
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(cx + side * eyeXOff, eyeY, r * 0.125, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(cx + side * eyeXOff - r * 0.04, eyeY - r * 0.04, r * 0.042, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#111827';
-    }
-  }
-
-  // Pastel pink cheeks
-  ctx.fillStyle = 'rgba(244, 114, 182, 0.52)';
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.ellipse(cx + side * r * 0.52, headY + r * 0.18, r * 0.16, r * 0.09, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Tiny pink nose & cute 'w' cat mouth
-  const noseY = headY + r * 0.16;
-  ctx.fillStyle = '#FB7185';
-  ctx.beginPath();
-  ctx.arc(cx, noseY, r * 0.065, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = variant === 'janitor' ? '#FEF3C7' : '#29221C';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.09, noseY + r * 0.09, r * 0.09, 0.1, Math.PI - 0.1);
-  ctx.arc(cx + r * 0.09, noseY + r * 0.09, r * 0.09, 0.1, Math.PI - 0.1);
-  ctx.stroke();
-
-  // Whiskers
-  ctx.strokeStyle = variant === 'waiter' ? '#CBD5E1' : '#78716C';
-  ctx.lineWidth = 1;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + side * r * 0.56, headY + r * 0.12);
-    ctx.lineTo(cx + side * r * 0.96, headY + r * 0.05);
-    ctx.moveTo(cx + side * r * 0.56, headY + r * 0.24);
-    ctx.lineTo(cx + side * r * 0.96, headY + r * 0.28);
-    ctx.stroke();
-  }
-
-  // Headwear (Chef Toque for Owner, Headband for Assistant Chef)
-  if (variant === 'owner') {
-    ctx.fillStyle = '#FFFFFF';
-    drawRoundedRect(ctx, cx - r * 0.42, headY - headRy * 1.48, r * 0.84, r * 0.62, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-  } else if (variant === 'assistant_chef') {
-    drawRoundedRect(ctx, cx - r * 0.72, headY - headRy * 0.75, r * 1.44, r * 0.22, 3);
-    ctx.fillStyle = '#EA580C';
-    ctx.fill();
-  }
-
-  // Carried plate / drink / grilling tongs / cleaning broom
-  if (carryingItems) {
-    drawServedPlateOnTable(
-      ctx,
-      cx + r * 0.88,
-      cy + r * 0.12,
-      r * 0.66,
-      carryingItems,
-    );
-    if (carryingDrink) {
-      drawRoundedRect(ctx, cx - r * 1.12, cy - r * 0.04, r * 0.4, r * 0.58, 3);
-      ctx.fillStyle = '#0EA5E9';
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-  } else if (isCleaning) {
-    drawRoundedRect(ctx, cx + r * 0.6, cy - r * 0.08, r * 0.62, r * 0.42, 3);
-    ctx.fillStyle = '#38BDF8';
-    ctx.fill();
-    ctx.strokeStyle = '#0284C7';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  } else if (isGrilling || variant === 'assistant_chef') {
-    const wave = isGrilling ? Math.sin(ambientTime * 14) * 0.45 : 0;
-    ctx.save();
-    ctx.translate(cx + r * 0.78, cy + r * 0.18);
-    ctx.rotate(wave);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(r * 0.45, -r * 0.42);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Action progress bar
-  if (workProgress > 0 && workProgress < 1) {
-    const barW = tile * 0.72;
-    const barH = Math.max(4, tile * 0.075);
-    const barX = x * tile - barW / 2;
-    const barY = cy + r * 0.86;
-    ctx.fillStyle = 'rgba(28, 22, 16, 0.7)';
-    drawRoundedRect(ctx, barX, barY, barW, barH, 2);
-    ctx.fill();
-    ctx.fillStyle = isCleaning ? '#38BDF8' : '#34D399';
-    drawRoundedRect(ctx, barX, barY, Math.max(2, barW * workProgress), barH, 2);
-    ctx.fill();
-  }
-
-  // Name / Role caption below cat
-  ctx.fillStyle = labelColor;
-  ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(label, x * tile, cy + r * 1.04);
-}
-
 function drawOwnerCat(
   ctx: CanvasRenderingContext2D,
   cat: OwnerCatEntity,
@@ -2754,14 +2416,27 @@ function drawOwnerCat(
   state: GameStoreState,
 ) {
   const isWalking = cat.pathIndex < cat.path.length;
-  drawCatCharacter(ctx, {
-    x: cat.x,
-    y: cat.y,
-    tile,
+  const expression =
+    cat.happyTimer > 0
+      ? 'happy'
+      : isWalking && cat.task !== 'PATROL'
+        ? 'focused'
+        : 'normal';
+
+  drawCuteCat(ctx, {
+    cx: cat.x * tile,
+    cy: cat.y * tile,
+    scale: tile * 0.29,
+    skinId: cat.skinId || state.ownerCatSkinId,
+    roleVariant: 'owner',
     ambientTime: state.ambientTime,
     walkPhase: cat.walkPhase,
     isWalking,
-    variant: 'owner',
+    expression,
+    isCleaning: cat.task === 'CLEAN_TABLE' && cat.actionAnimTimer > 0,
+    isGrilling: cat.task === 'TEND_GRILL' && cat.actionAnimTimer > 0,
+    carryingItems: cat.task === 'DELIVER_ORDER' ? cat.carryingItems : null,
+    carryingDrink: cat.task === 'DELIVER_ORDER' ? cat.carryingDrink : null,
     label:
       cat.task === 'CLEAN_TABLE'
         ? 'Mèo Chủ · Dọn'
@@ -2771,10 +2446,6 @@ function drawOwnerCat(
             ? 'Mèo Chủ · Nướng'
             : 'Mèo Chủ Quán',
     labelColor: '#B45309',
-    isCleaning: cat.task === 'CLEAN_TABLE' && cat.actionAnimTimer > 0,
-    isGrilling: cat.task === 'TEND_GRILL' && cat.actionAnimTimer > 0,
-    carryingItems: cat.task === 'DELIVER_ORDER' ? cat.carryingItems : null,
-    carryingDrink: cat.task === 'DELIVER_ORDER' ? cat.carryingDrink : null,
   });
 }
 
@@ -2786,24 +2457,33 @@ function drawStaffMember(
 ) {
   const isWalking = s.pathIndex < s.path.length;
   const def = STAFF_CATALOG[s.role];
-  drawCatCharacter(ctx, {
-    x: s.x,
-    y: s.y,
-    tile,
+  const expression =
+    s.happyTimer > 0
+      ? 'happy'
+      : s.fsmState === 'SERVE_ORDER' && isWalking
+        ? 'focused'
+        : 'normal';
+
+  drawCuteCat(ctx, {
+    cx: s.x * tile,
+    cy: s.y * tile,
+    scale: tile * 0.28,
+    skinId: s.skinId,
+    roleVariant: s.role,
     ambientTime: state.ambientTime,
     walkPhase: s.walkPhase,
     isWalking,
-    variant: s.role,
-    label:
-      s.fsmState === 'CLEAN_TABLE'
-        ? `${def.roleBadge} · Dọn bàn`
-        : `${def.roleBadge} Lv${s.level}`,
-    labelColor: s.fsmState === 'CLEAN_TABLE' ? '#0369A1' : '#1C1815',
+    expression,
     isCleaning: s.fsmState === 'CLEAN_TABLE',
     isGrilling: s.role === 'assistant_chef',
     carryingItems: s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' ? s.carryingItems : null,
     carryingDrink: s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' ? s.carryingDrink : null,
     workProgress: s.workProgress,
+    label:
+      s.fsmState === 'CLEAN_TABLE'
+        ? `${def.roleBadge} · Dọn bàn`
+        : `${def.roleBadge} Lv${s.level}`,
+    labelColor: s.fsmState === 'CLEAN_TABLE' ? '#0369A1' : '#1C1815',
   });
 }
 
