@@ -19,6 +19,7 @@ import {
 import { getExpansionTier } from '../data/expansions';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface ChainModalProps {
   onClose: () => void;
@@ -39,14 +40,10 @@ export function ChainModal({ onClose }: ChainModalProps) {
   const canManageBranches = phase === 'MORNING_PREP' || phase === 'DAY_SUMMARY';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#171310]/85 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="chain-modal-title"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
-        {/* Header */}
+    <BottomSheetModal
+      maxWidthClass="md:max-w-5xl"
+      ariaLabelledBy="chain-modal-title"
+      header={
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <MapPin className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
@@ -81,8 +78,18 @@ export function ChainModal({ onClose }: ChainModalProps) {
             </button>
           </div>
         </div>
-
-        <div className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
+      }
+      bodyClassName="flex-1 space-y-5 overflow-y-auto overflow-x-hidden p-4 sm:p-6"
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#27211D] px-5 text-sm font-bold text-white hover:bg-[#3A3129]"
+        >
+          Đóng Bản đồ Chuỗi
+        </button>
+      }
+    >
           {!canManageBranches && (
             <div className="rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-2.5 text-xs font-semibold text-[#92400E]">
               Quán đang mở cửa phục vụ. Bạn chỉ có thể mở chi nhánh mới, chuyển quán đứng bếp hoặc thuê Quản lý ở pha Chuẩn bị sáng (05:30) hoặc Bảng Chốt Sổ (21:00).
@@ -363,8 +370,6 @@ export function ChainModal({ onClose }: ChainModalProps) {
               );
             })}
           </div>
-        </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

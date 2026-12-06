@@ -16,6 +16,11 @@ export function GrillPanel() {
   const warmingTrayLevel = useGameStore((s) => s.warmingTrayLevel);
   const inventory = useGameStore((s) => s.inventory);
   const interactGrill = useGameStore((s) => s.interactGrill);
+  const fillAllEmptyGrills = useGameStore((s) => s.fillAllEmptyGrills);
+  const collectAllGoldenGrills = useGameStore((s) => s.collectAllGoldenGrills);
+
+  const hasEmptyGrill = grills.some((g) => g.status === 'empty');
+  const hasGoldenGrill = grills.some((g) => g.status === 'golden');
 
   const barRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pctRefs = useRef<Record<string, HTMLSpanElement | null>>({});
@@ -53,10 +58,11 @@ export function GrillPanel() {
 
   return (
     <section
+      data-tutorial-target="grill-panel"
       aria-label="Khu bếp than nướng sườn"
-      className="border-b border-[#D6CCB9] bg-[#F6F2EA] px-4 py-3.5 text-[#231C16]"
+      className="border-b border-[#D6CCB9] bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] sm:px-4 sm:py-3.5"
     >
-      <div className="mb-2.5 flex items-baseline justify-between gap-2">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Flame className="h-4 w-4 text-[#C84B24]" aria-hidden="true" />
           <h2 className="text-sm font-bold text-[#231C16]">Bếp than nướng sườn</h2>
@@ -88,6 +94,32 @@ export function GrillPanel() {
             </span>
           </span>
         </div>
+      </div>
+
+      {/* Mobile One-Thumb Quick Grill Actions */}
+      <div className="mb-2.5 grid grid-cols-2 gap-2 md:hidden">
+        <button
+          type="button"
+          onClick={fillAllEmptyGrills}
+          disabled={!hasEmptyGrill}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#27211D] px-2.5 text-xs font-bold text-[#F6F1E7] shadow-xs transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Flame className="h-3.5 w-3.5 text-[#FB923C]" aria-hidden="true" />
+          <span>Đặt sườn đầy vỉ</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={collectAllGoldenGrills}
+          disabled={!hasGoldenGrill}
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${
+            hasGoldenGrill
+              ? 'bg-[#D4841A] text-white'
+              : 'border border-[#D6CCB9] bg-white text-[#65594C]'
+          }`}
+        >
+          <span>Gắp hết sườn vàng</span>
+        </button>
       </div>
 
       <div

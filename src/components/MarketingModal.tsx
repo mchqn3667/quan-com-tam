@@ -3,6 +3,7 @@ import { getExpansionTier } from '../data/expansions';
 import { BRAND_UPGRADES, MARKETING_CAMPAIGNS } from '../data/marketing';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface MarketingModalProps {
   onClose: () => void;
@@ -25,13 +26,9 @@ export function MarketingModal({ onClose }: MarketingModalProps) {
   const repBonus = Math.max(0, (reputation - 3.0) * 0.05);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#171310]/82 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="marketing-modal-title"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+    <BottomSheetModal
+      ariaLabelledBy="marketing-modal-title"
+      header={
         <div className="flex items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <Megaphone className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
@@ -59,8 +56,18 @@ export function MarketingModal({ onClose }: MarketingModalProps) {
             </button>
           </div>
         </div>
-
-        <div className="space-y-5 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
+      }
+      bodyClassName="flex-1 space-y-5 overflow-y-auto overflow-x-hidden p-4 sm:p-6"
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#C84B24] px-5 text-sm font-bold text-white hover:bg-[#A63A19]"
+        >
+          Xong & Đóng
+        </button>
+      }
+    >
           {/* Dynamic Special Combo Rate Meter */}
           <div className="rounded-xl border border-[#F59E0B]/50 bg-[#FFFBEB] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -191,8 +198,6 @@ export function MarketingModal({ onClose }: MarketingModalProps) {
               })}
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

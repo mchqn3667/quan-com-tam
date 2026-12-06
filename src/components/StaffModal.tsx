@@ -7,6 +7,7 @@ import {
   getStaffUpgradeCost,
 } from '../engine/staffAI';
 import { useGameStore } from '../store/useGameStore';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface StaffModalProps {
   onClose: () => void;
@@ -26,13 +27,9 @@ export function StaffModal({ onClose }: StaffModalProps) {
   const atLimit = staff.length >= tierInfo.maxStaff;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#171310]/82 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="staff-modal-title"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+    <BottomSheetModal
+      ariaLabelledBy="staff-modal-title"
+      header={
         <div className="flex items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <Users className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
@@ -63,8 +60,18 @@ export function StaffModal({ onClose }: StaffModalProps) {
             </button>
           </div>
         </div>
-
-        <div className="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12">
+      }
+      bodyClassName="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12"
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#C84B24] px-5 text-sm font-bold text-white hover:bg-[#A63A19]"
+        >
+          Xong & Đóng
+        </button>
+      }
+    >
           {/* Hire 3 Roles */}
           <div className="space-y-3 md:col-span-6">
             <h3 className="text-sm font-bold text-[#231C16]">
@@ -181,8 +188,6 @@ export function StaffModal({ onClose }: StaffModalProps) {
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Check,
   CheckCircle2,
   CloudRain,
   DoorOpen,
   Grid3X3,
+  MapPin,
   Megaphone,
   Move,
   RotateCw,
@@ -28,12 +30,13 @@ import {
 } from '../data/furniture';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { ChainModal } from './ChainModal';
 import { ExpansionModal } from './ExpansionModal';
 import { MarketModal } from './MarketModal';
 import { MarketingModal } from './MarketingModal';
 import { StaffModal } from './StaffModal';
 
-type PrepModalKind = 'expansion' | 'marketing' | 'market' | 'staff' | null;
+type PrepModalKind = 'expansion' | 'marketing' | 'market' | 'staff' | 'chain' | null;
 
 export function BuildToolbar() {
   const [activeCategory, setActiveCategory] =
@@ -50,6 +53,7 @@ export function BuildToolbar() {
   const placingFurnitureId = useGameStore((s) => s.placingFurnitureId);
   const selectedFurnitureId = useGameStore((s) => s.selectedFurnitureId);
   const movingFurnitureId = useGameStore((s) => s.movingFurnitureId);
+  const buildCursorCell = useGameStore((s) => s.buildCursorCell);
   const furniture = useGameStore((s) => s.furniture);
   const tables = useGameStore((s) => s.tables);
   const grills = useGameStore((s) => s.grills);
@@ -69,6 +73,9 @@ export function BuildToolbar() {
   );
   const cancelBuildAction = useGameStore((s) => s.cancelBuildAction);
   const rotateBuild = useGameStore((s) => s.rotateBuild);
+  const placeBuildCursorFurniture = useGameStore(
+    (s) => s.placeBuildCursorFurniture,
+  );
   const sellPlacedFurniture = useGameStore((s) => s.sellPlacedFurniture);
   const upgradeShopSize = useGameStore((s) => s.upgradeShopSize);
   const openShopForBusiness = useGameStore((s) => s.openShopForBusiness);
@@ -105,8 +112,94 @@ export function BuildToolbar() {
       aria-label="Bảng chuẩn bị buổi sáng và xây dựng quán"
       className="flex h-full flex-col overflow-hidden bg-[#F6F2EA] text-[#231C16]"
     >
-      {/* Top Morning Prep Header & Build Mode Toggle */}
-      <div className="border-b border-[#D6CCB9] bg-[#EFE9DC] px-4 py-3">
+      {/* Mobile (< 768px) Horizontal Scrolling Strip + Fixed Right "MỞ QUÁN" CTA */}
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-[#D6CCB9] bg-[#EFE9DC] px-2 py-1.5 md:hidden">
+        <div
+          data-tutorial-target="prep-bar"
+          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <button
+            type="button"
+            onClick={toggleBuildMode}
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold whitespace-nowrap ${
+              buildMode
+                ? 'border-[#1F5E55] bg-[#1F5E55] text-white'
+                : 'border-[#C7BEB0] bg-white text-[#4A4036]'
+            }`}
+          >
+            <Grid3X3 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Xây dựng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('expansion')}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] whitespace-nowrap"
+          >
+            <Building2 className="h-3.5 w-3.5 text-[#C84B24]" aria-hidden="true" />
+            <span>Mở rộng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('market')}
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold whitespace-nowrap ${
+              hasLowStock
+                ? 'border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C]'
+                : 'border-[#D6CCB9] bg-white text-[#231C16]'
+            }`}
+          >
+            <ShoppingBasket className="h-3.5 w-3.5 text-[#1F5E55]" aria-hidden="true" />
+            <span>Đi chợ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('marketing')}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] whitespace-nowrap"
+          >
+            <Megaphone className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
+            <span>Quảng cáo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('staff')}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] whitespace-nowrap"
+          >
+            <Users className="h-3.5 w-3.5 text-[#7C3AED]" aria-hidden="true" />
+            <span>
+              Nhân sự ({staff.length}/{currentTierInfo.maxStaff})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('chain')}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2.5 text-xs font-bold text-[#231C16] whitespace-nowrap"
+          >
+            <MapPin className="h-3.5 w-3.5 text-[#FB923C]" aria-hidden="true" />
+            <span>Chuỗi quán</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          data-tutorial-target="open-shop"
+          onClick={openShopForBusiness}
+          className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-extrabold text-white shadow-sm whitespace-nowrap ${
+            layoutValidation.valid
+              ? 'bg-[#1F5E55] hover:bg-[#164740]'
+              : 'bg-[#9CA3AF]'
+          }`}
+        >
+          <DoorOpen className="h-4 w-4" aria-hidden="true" />
+          <span>MỞ QUÁN</span>
+        </button>
+      </div>
+
+      {/* Desktop (>= 768px) Top Morning Prep Header & Build Mode Toggle */}
+      <div className="hidden border-b border-[#D6CCB9] bg-[#EFE9DC] px-4 py-3 md:block">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#B45309]">
@@ -133,7 +226,7 @@ export function BuildToolbar() {
         </div>
 
         {/* 4 Phase-3 Management Hub Buttons */}
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+        <div data-tutorial-target="prep-bar" className="mt-2.5 grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={() => setActiveModal('expansion')}
@@ -279,136 +372,101 @@ export function BuildToolbar() {
           </div>
         )}
 
-        {/* Active Placing / Moving / Selected Item Inspector */}
+        {/* Touch & Desktop Floating Build Control Bar (Xoay 90°, Đặt xuống, Bán lại 70%, Hủy chọn) */}
         {buildMode && (placingDef || movingItem || selectedItem) && (
-          <div className="rounded-xl border border-[#D4841A]/60 bg-[#FFFBEB] p-3">
-            {placingDef ? (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-[#92400E]">
-                      Đang đặt: {placingDef.name} ({formatVND(placingDef.cost)})
-                    </div>
-                    <p className="text-[11px] text-[#78350F]">
-                      Click ô xanh trên sàn{placingDef.wallAllowed ? ' hoặc tường' : ''} để
-                      đặt · Góc xoay: {buildRotation}°
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={cancelBuildAction}
-                    className="rounded-md p-1 text-[#78350F] hover:bg-[#FDE68A]"
-                    title="Hủy đặt (Esc)"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+          <div className="sticky top-0 z-10 rounded-xl border-2 border-[#D4841A] bg-[#FFFBEB] p-3 shadow-md">
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-extrabold text-[#92400E]">
+                  {placingDef
+                    ? `Đang đặt: ${placingDef.name} (${formatVND(placingDef.cost)})`
+                    : movingItem
+                      ? `Đang dời: ${movingItem.label}`
+                      : `Đang chọn: ${selectedItem?.label}`}
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={rotateBuild}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#D4841A] bg-white px-2.5 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
-                  >
-                    <RotateCw className="h-3.5 w-3.5" />
-                    <span>Xoay (Phím R)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={cancelBuildAction}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#D6CCB9] bg-white px-3 text-xs font-semibold text-[#574C40] hover:bg-[#EAE3D5]"
-                  >
-                    Xong (Esc)
-                  </button>
-                </div>
+                <p className="text-[11px] text-[#78350F]">
+                  {placingDef || movingItem
+                    ? `Kéo trên sàn hoặc bấm Đặt xuống · Góc xoay ${buildRotation}°`
+                    : `Vị trí (${selectedItem?.x}, ${selectedItem?.y}) · Góc ${selectedItem?.rotation}°`}
+                </p>
               </div>
-            ) : movingItem ? (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-[#1F5E55]">
-                      Đang dời: {movingItem.label}
-                    </div>
-                    <p className="text-[11px] text-[#574C40]">
-                      Click ô xanh để đặt lại · Góc xoay: {buildRotation}°
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={cancelBuildAction}
-                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md p-1 text-[#574C40] hover:bg-[#EAE3D5]"
-                    title="Hủy di chuyển (Esc)"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
+              <button
+                type="button"
+                onClick={cancelBuildAction}
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#FCD34D] bg-white text-[#78350F] hover:bg-[#FEF3C7]"
+                title="Hủy chọn (Esc)"
+                aria-label="Hủy chọn"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {selectedItem && !placingDef && !movingItem && (selectedItem.locked || selectedItem.type === 'door') ? (
+              <p className="text-[11px] font-medium text-[#78350F]">
+                Cửa chính cố định ở mặt tiền, không thể di chuyển, xoay hay bán.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 <button
                   type="button"
                   onClick={rotateBuild}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#1F5E55] bg-white px-2.5 text-xs font-bold text-[#1F5E55] hover:bg-[#ECFDF5]"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#D4841A] bg-white px-2 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
                 >
-                  <RotateCw className="h-3.5 w-3.5" />
-                  <span>Xoay (Phím R)</span>
+                  <RotateCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Xoay 90°</span>
+                </button>
+
+                {placingDef || movingItem ? (
+                  <button
+                    type="button"
+                    disabled={!buildCursorCell}
+                    onClick={() => placeBuildCursorFurniture()}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[#1F5E55] px-2 text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    <span>Đặt xuống</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => selectedItem && startMovingSelectedFurniture(selectedItem.id)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[#1F5E55] px-2 text-xs font-bold text-white hover:bg-[#164740]"
+                  >
+                    <Move className="h-3.5 w-3.5 shrink-0" />
+                    <span>Di chuyển</span>
+                  </button>
+                )}
+
+                {selectedItem && isSelectedSellable ? (
+                  <button
+                    type="button"
+                    onClick={() => sellPlacedFurniture(selectedItem.id)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                    title={`Bán lại hoàn 70% (${formatVND(selectedRefund)})`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Bán lại (70%)</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#E5DCCB] bg-[#F7F2E7] px-2 text-xs font-semibold text-[#9C8F80] opacity-60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Bán lại (70%)</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={cancelBuildAction}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2 text-xs font-semibold text-[#4A4036] hover:bg-[#EAE3D5]"
+                >
+                  <X className="h-3.5 w-3.5 shrink-0" />
+                  <span>Hủy chọn</span>
                 </button>
               </div>
-            ) : (
-              selectedItem && (
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-[#231C16]">
-                        Đang chọn: {selectedItem.label}
-                      </div>
-                      <p className="text-[11px] text-[#65594C]">
-                        Vị trí ({selectedItem.x}, {selectedItem.y}) · Góc{' '}
-                        {selectedItem.rotation}°
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={cancelBuildAction}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md p-1 text-[#65594C] hover:bg-[#FDE68A]"
-                      title="Bỏ chọn"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  {selectedItem.locked || selectedItem.type === 'door' ? (
-                    <p className="text-[11px] font-medium text-[#78350F]">
-                      Cửa chính cố định ở mặt tiền, không thể di chuyển hay bán.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => startMovingSelectedFurniture(selectedItem.id)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg bg-[#1F5E55] px-2 text-xs font-bold text-white hover:bg-[#164740]"
-                      >
-                        <Move className="h-3.5 w-3.5" />
-                        <span>Dời</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={rotateBuild}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#D6CCB9] bg-white px-2 text-xs font-bold text-[#231C16] hover:bg-[#FAF7F2]"
-                      >
-                        <RotateCw className="h-3.5 w-3.5" />
-                        <span>Xoay (R)</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!isSelectedSellable}
-                        onClick={() => sellPlacedFurniture(selectedItem.id)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2] disabled:cursor-not-allowed disabled:opacity-45"
-                        title={`Bán lại hoàn 70% (${formatVND(selectedRefund)})`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Bán 70%</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )
             )}
           </div>
         )}
@@ -542,8 +600,9 @@ export function BuildToolbar() {
 
         <button
           type="button"
+          data-tutorial-target="open-shop"
           onClick={openShopForBusiness}
-          className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold text-white transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${
+          className={`hidden md:flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold text-white transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24] ${
             layoutValidation.valid
               ? 'bg-[#C84B24] hover:bg-[#A63A19]'
               : 'bg-[#9CA3AF] hover:bg-[#6B7280]'
@@ -565,6 +624,9 @@ export function BuildToolbar() {
       )}
       {activeModal === 'staff' && (
         <StaffModal onClose={() => setActiveModal(null)} />
+      )}
+      {activeModal === 'chain' && (
+        <ChainModal onClose={() => setActiveModal(null)} />
       )}
     </section>
   );

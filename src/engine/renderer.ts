@@ -216,20 +216,21 @@ export function hitTestShop(
   state: GameStoreState,
   gridX: number,
   gridY: number,
+  extraHitGrid = 0,
 ): HoverTarget {
   for (const c of state.customers) {
     if (c.status !== 'seated') continue;
     const dist = Math.hypot(gridX - c.x, gridY - c.y);
-    if (dist <= 0.82) {
+    if (dist <= 0.82 + extraHitGrid) {
       return { kind: 'customer', id: c.id };
     }
     const table = state.tables.find((t) => t.id === c.tableId);
     if (
       table &&
-      gridX >= table.x - 0.15 &&
-      gridX <= table.x + table.width + 0.15 &&
-      gridY >= table.y - 0.35 &&
-      gridY <= table.y + table.height + 0.35
+      gridX >= table.x - 0.15 - extraHitGrid &&
+      gridX <= table.x + table.width + 0.15 + extraHitGrid &&
+      gridY >= table.y - 0.35 - extraHitGrid &&
+      gridY <= table.y + table.height + 0.35 + extraHitGrid
     ) {
       return { kind: 'customer', id: c.id };
     }
@@ -238,32 +239,39 @@ export function hitTestShop(
   for (const t of state.tables) {
     if (!t.hasDirtyDishes) continue;
     if (
-      gridX >= t.x - 0.12 &&
-      gridX <= t.x + t.width + 0.12 &&
-      gridY >= t.y - 0.25 &&
-      gridY <= t.y + t.height + 0.25
+      gridX >= t.x - 0.12 - extraHitGrid &&
+      gridX <= t.x + t.width + 0.12 + extraHitGrid &&
+      gridY >= t.y - 0.25 - extraHitGrid &&
+      gridY <= t.y + t.height + 0.25 + extraHitGrid
     ) {
       return { kind: 'dirty_table', id: t.id };
     }
   }
 
+  const grillPad = extraHitGrid * 0.6;
   for (const g of state.grills) {
     const hasSlotBelow = state.grills.some(
       (other) => other.id !== g.id && other.x === g.x && other.y === g.y + 1,
     );
     const maxY = hasSlotBelow ? g.y + 1.0 : g.y + 1.28;
-    if (gridX >= g.x && gridX <= g.x + 1 && gridY >= g.y && gridY <= maxY) {
+    if (
+      gridX >= g.x - grillPad &&
+      gridX <= g.x + 1 + grillPad &&
+      gridY >= g.y - grillPad &&
+      gridY <= maxY + grillPad
+    ) {
       return { kind: 'grill', id: g.id };
     }
   }
 
+  const trashPad = extraHitGrid * 0.7;
   for (const trash of state.fixtures) {
     if (trash.type !== 'trash') continue;
     if (
-      gridX >= trash.x - 0.1 &&
-      gridX <= trash.x + trash.width + 0.1 &&
-      gridY >= trash.y - 0.1 &&
-      gridY <= trash.y + trash.height + 0.2
+      gridX >= trash.x - 0.1 - trashPad &&
+      gridX <= trash.x + trash.width + 0.1 + trashPad &&
+      gridY >= trash.y - 0.1 - trashPad &&
+      gridY <= trash.y + trash.height + 0.2 + trashPad
     ) {
       return { kind: 'trash', id: trash.id };
     }
@@ -729,7 +737,11 @@ function drawBuildGhostPreview(
   state: GameStoreState,
   buildHover: BuildHoverState,
 ) {
-  if (buildHover.gx < -2 || buildHover.gy < -2) return;
+  const previewGx =
+    buildHover.gx >= -1 ? buildHover.gx : (state.buildCursorCell?.gx ?? -99);
+  const previewGy =
+    buildHover.gy >= -1 ? buildHover.gy : (state.buildCursorCell?.gy ?? -99);
+  if (previewGx < -1 || previewGy < -1) return;
 
   const movingItem = state.movingFurnitureId
     ? state.furniture.find((f) => f.id === state.movingFurnitureId) ?? null
@@ -753,8 +765,8 @@ function drawBuildGhostPreview(
   const check = canPlaceFurnitureAt(state.gridWidth, state.gridHeight, state.furniture, {
     id: movingItem?.id,
     type: activeType,
-    x: buildHover.gx,
-    y: buildHover.gy,
+    x: previewGx,
+    y: previewGy,
     rotation: state.buildRotation,
     isMainCounter: movingItem?.isMainCounter,
   });
@@ -763,8 +775,8 @@ function drawBuildGhostPreview(
   const isValid = check.ok && affordable;
   const errorReason = !affordable ? 'Không đủ ngân quỹ' : check.reason;
 
-  const px = buildHover.gx * tile;
-  const py = buildHover.gy * tile;
+  const px = previewGx * tile;
+  const py = previewGy * tile;
   const pw = w * tile;
   const ph = h * tile;
 
@@ -777,14 +789,14 @@ function drawBuildGhostPreview(
     id: 'ghost-preview',
     type: activeType,
     label: movingItem?.label ?? def?.name ?? 'Quầy Mang Đi',
-    x: buildHover.gx,
-    y: buildHover.gy,
+    x: previewGx,
+    y: previewGy,
     rotation: state.buildRotation,
     purchaseCost: def?.cost ?? 0,
     isMainCounter: movingItem?.isMainCounter,
   };
   if (def?.isTable) {
-    const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
+    const geom = getTableGeometry(previewGx, previewGy, state.buildRotation);
     drawTableItem(
       ctx,
       {
@@ -792,8 +804,8 @@ function drawBuildGhostPreview(
         label: ghostItem.label,
         variant: activeType as 'table_inox' | 'table_vintage',
         rotation: state.buildRotation,
-        x: buildHover.gx,
-        y: buildHover.gy,
+        x: previewGx,
+        y: previewGy,
         width: geom.width,
         height: geom.height,
         seatX: geom.seatX,
@@ -825,7 +837,7 @@ function drawBuildGhostPreview(
 
   // If table, also preview the active seat tile so rotation R is crystal clear
   if (def?.isTable) {
-    const geom = getTableGeometry(buildHover.gx, buildHover.gy, state.buildRotation);
+    const geom = getTableGeometry(previewGx, previewGy, state.buildRotation);
     const sx = geom.seatTile.x * tile;
     const sy = geom.seatTile.y * tile;
     drawRoundedRect(ctx, sx + 4, sy + 4, tile - 8, tile - 8, 6);

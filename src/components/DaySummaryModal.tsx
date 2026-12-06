@@ -3,6 +3,7 @@ import { ArrowRight, Check, Lock, MapPin, Sparkles, Star } from 'lucide-react';
 import { BRANCHES } from '../data/branches';
 import { SHOP_UPGRADES, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { BottomSheetModal } from './BottomSheetModal';
 import { ChainModal } from './ChainModal';
 
 export function DaySummaryModal() {
@@ -32,14 +33,10 @@ export function DaySummaryModal() {
   const isBankrupt = cash < 0;
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#171310]/85 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="day-summary-title"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
-        {/* Header */}
+    <BottomSheetModal
+      zIndexClass="z-40"
+      ariaLabelledBy="day-summary-title"
+      header={
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div>
             <p className="text-xs font-semibold text-[#FCD34D]">Chốt sổ lúc 21:00</p>
@@ -76,9 +73,31 @@ export function DaySummaryModal() {
             </div>
           </div>
         </div>
+      }
+      bodyClassName="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12"
+      footer={
+        <div className="flex items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => setChainOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#1F5E55] bg-white px-4 text-xs font-bold text-[#1F5E55] transition-colors hover:bg-[#ECFDF5] whitespace-nowrap shrink-0 sm:text-sm"
+          >
+            <MapPin className="h-4 w-4" aria-hidden="true" />
+            <span>Bản đồ Chuỗi</span>
+          </button>
 
-        {/* Main 2-Column Body: Accounting Ledger + Shop Upgrades */}
-        <div className="grid flex-1 gap-6 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:grid-cols-12">
+          <button
+            type="button"
+            onClick={startNextDay}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#C84B24] px-5 text-xs font-bold text-white transition-colors hover:bg-[#A63A19] whitespace-nowrap sm:flex-none sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24]"
+          >
+            <span>{isBankrupt ? 'Xem kết quả' : `Sang ngày mới (Ngày ${day + 1})`}</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      }
+      backdropExtra={chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
+    >
           {/* Left Column: Financial & Customer Ledger */}
           <div className="space-y-4 md:col-span-5">
             <h3 className="text-sm font-bold text-[#231C16]">
@@ -308,31 +327,6 @@ export function DaySummaryModal() {
               })}
             </div>
           </div>
-        </div>
-
-        {/* Footer CTA */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D6CCB9] bg-[#EFE9DC] px-6 py-4">
-          <button
-            type="button"
-            onClick={() => setChainOpen(true)}
-            className="inline-flex h-11 items-center gap-2 rounded-xl border border-[#1F5E55] bg-white px-4 text-sm font-bold text-[#1F5E55] transition-colors hover:bg-[#ECFDF5] whitespace-nowrap shrink-0"
-          >
-            <MapPin className="h-4 w-4" aria-hidden="true" />
-            <span>Bản đồ Chuỗi</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={startNextDay}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#C84B24] px-6 text-sm font-bold text-white transition-colors hover:bg-[#A63A19] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24]"
-          >
-            <span>{isBankrupt ? 'Xem kết quả' : `Sang ngày mới (Ngày ${day + 1})`}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
-    </div>
+    </BottomSheetModal>
   );
 }

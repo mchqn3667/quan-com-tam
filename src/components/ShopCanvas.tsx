@@ -23,7 +23,10 @@ export function ShopCanvas() {
   }, []);
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#231D18] p-2 sm:p-3">
+    <div
+      data-tutorial-target="shop-canvas"
+      className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#231D18] p-1.5 sm:p-3"
+    >
       <div
         className="relative max-h-full w-full max-w-full overflow-hidden rounded-xl border border-[#45392F] bg-[#EFE6D5] shadow-lg"
         style={{ aspectRatio: `${gridWidth} / ${gridHeight}` }}
@@ -35,7 +38,7 @@ export function ShopCanvas() {
         />
 
         {phase === 'MORNING_PREP' && buildMode && (
-          <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[#45392F]/60 bg-[#1C1815]/85 px-3 py-1 text-[11px] font-medium text-[#F6F1E7] shadow-sm whitespace-nowrap backdrop-blur-xs">
+          <div className="pointer-events-none absolute bottom-2 left-1/2 hidden -translate-x-1/2 rounded-full border border-[#45392F]/60 bg-[#1C1815]/85 px-3 py-1 text-[11px] font-medium text-[#F6F1E7] shadow-sm whitespace-nowrap backdrop-blur-xs md:block">
             Lưới {gridWidth}×{gridHeight} · Click chọn / Kéo di chuyển ·{' '}
             <span className="font-mono-num font-bold text-[#FCD34D]">R</span> xoay · Chuột phải /{' '}
             <span className="font-mono-num font-bold text-[#FCD34D]">Esc</span> hủy

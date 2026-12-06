@@ -12,6 +12,8 @@ import {
 import { useGameStore } from '../store/useGameStore';
 import { PlatePreviewSvg } from './PlatePreviewSvg';
 
+const ALL_PREP_ITEMS: MenuItemId[] = ['com', ...MAIN_ITEM_IDS, ...EXTRA_ITEM_IDS];
+
 export function PrepStation() {
   const activeBranchId = useGameStore((s) => s.activeBranchId);
   const customers = useGameStore((s) => s.customers);
@@ -103,10 +105,11 @@ export function PrepStation() {
 
   return (
     <section
+      data-tutorial-target="prep-station"
       aria-label="Trạm lắp ráp dĩa cơm"
-      className="flex flex-1 flex-col justify-between overflow-y-auto bg-[#F6F2EA] px-4 py-3.5 text-[#231C16]"
+      className="flex flex-1 flex-col justify-between overflow-y-auto bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] sm:px-4 sm:py-3.5"
     >
-      <div className="space-y-3">
+      <div className="space-y-2.5 sm:space-y-3">
         {/* Header & Quick Seated Customer Switcher */}
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-[#231C16]">Trạm lắp ráp dĩa cơm</h2>
@@ -116,9 +119,14 @@ export function PrepStation() {
           </span>
         </div>
 
-        {/* Interactive customer tabs (click either Canvas or here) */}
+        {/* Interactive customer tabs (click either Canvas or here) - Desktop / fallback */}
         {seatedCustomers.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Chọn khách đang ngồi">
+          <div
+            data-tutorial-target="order-ticker"
+            className="hidden flex-wrap gap-1.5 md:flex"
+            role="tablist"
+            aria-label="Chọn khách đang ngồi"
+          >
             {seatedCustomers.map((c) => {
               const active = c.id === selectedCustomerId;
               const tierLabel =
@@ -230,8 +238,26 @@ export function PrepStation() {
           </div>
         )}
 
-        {/* Quick Plate Assembly Controls */}
-        <div className="space-y-2.5">
+        {/* Mobile (< 768px) Unified 3-Column Ingredient Grid */}
+        <div className="space-y-1.5 md:hidden">
+          <div className="grid grid-cols-3 gap-1.5">
+            {ALL_PREP_ITEMS.map((id) => renderToggleButton(id))}
+            {hasDoubleToppingCabinet && (
+              <button
+                type="button"
+                onClick={quickAssembleSelectedOrder}
+                disabled={!selectedCustomer}
+                className="flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#1F5E55] bg-[#ECFDF5] px-2 text-xs font-bold text-[#1F5E55] disabled:opacity-45"
+              >
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Lắp nhanh</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop (>= 768px) Quick Plate Assembly Controls */}
+        <div className="hidden space-y-2.5 md:block">
           {/* Base + Main Dishes */}
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[#65594C]">
@@ -257,12 +283,42 @@ export function PrepStation() {
       </div>
 
       {/* Bottom Live Plate Preview & Serve CTA */}
-      <div className="mt-3 space-y-2.5 border-t border-[#D6CCB9] pt-3">
-        <div className="flex items-center gap-3">
+      <div className="sticky bottom-0 z-10 -mx-3 mt-2 space-y-2 border-t border-[#D6CCB9] bg-[#F6F2EA] px-3 py-2 md:static md:mx-0 md:mt-3 md:space-y-2.5 md:bg-transparent md:px-0 md:py-0 md:pt-3">
+        {/* Mobile Pinned 70% GIAO DĨA / 30% BỎ DĨA */}
+        <div className="flex items-center gap-2 md:hidden">
+          <div className="shrink-0 scale-90">
+            <PlatePreviewSvg items={plateDraft} />
+          </div>
+          <div className="flex flex-1 gap-1.5">
+            <button
+              type="button"
+              data-tutorial-target="serve-button"
+              onClick={serveSelectedCustomer}
+              disabled={!selectedCustomer}
+              className="flex min-h-[48px] flex-[7] items-center justify-center gap-1.5 rounded-xl bg-[#C84B24] px-3 text-sm font-extrabold text-white shadow-sm transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#C7BEB0] disabled:text-[#65594C] whitespace-nowrap"
+            >
+              <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>GIAO DĨA</span>
+            </button>
+            <button
+              type="button"
+              onClick={resetPlateDraft}
+              disabled={!selectedCustomer}
+              className="flex min-h-[48px] flex-[3] items-center justify-center gap-1 rounded-xl border border-[#D6CCB9] bg-white px-2 text-xs font-bold text-[#4A4036] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>BỎ DĨA</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Plate Preview & Serve CTA */}
+        <div className="hidden items-center gap-3 md:flex">
           <PlatePreviewSvg items={plateDraft} />
           <div className="flex flex-1 flex-col gap-2">
             <button
               type="button"
+              data-tutorial-target="serve-button"
               onClick={serveSelectedCustomer}
               disabled={!selectedCustomer}
               className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#C84B24] px-4 text-sm font-bold text-white transition-colors hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#C7BEB0] disabled:text-[#65594C] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B24]"

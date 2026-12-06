@@ -97,6 +97,7 @@ import { soundEngine } from '../engine/sound';
 import {
   SavePayloadV1,
   clearGameStorage,
+  readStoredTutorialFlag,
   saveGameToStorage,
 } from '../utils/saveSystem';
 
@@ -222,6 +223,17 @@ export interface GameStoreState {
   placingFurnitureId: FurnitureId | null;
   selectedFurnitureId: string | null;
   movingFurnitureId: string | null;
+  buildCursorCell: { gx: number; gy: number } | null;
+  mobileTab: 'grill' | 'prep';
+  hasCompletedTutorial: boolean;
+  tutorialActive: boolean;
+  tutorialStep: 1 | 2 | 3 | 4 | 5 | 6;
+  tutorialFlags: {
+    collectedGolden: boolean;
+    assembledPlate: boolean;
+    servedCustomer: boolean;
+    cleanedDirtyTable: boolean;
+  };
   furniture: PlacedFurnitureItem[];
   fixtures: GridFixture[];
   tables: TableEntity[];
@@ -295,9 +307,12 @@ export interface GameStoreState {
   cancelBuildAction: () => void;
   rotateBuild: () => void;
   placeOrMoveFurnitureAt: (gx: number, gy: number) => boolean;
+  setBuildCursorCell: (cell: { gx: number; gy: number } | null) => void;
+  placeBuildCursorFurniture: () => boolean;
   sellPlacedFurniture: (instanceId: string) => void;
   upgradeShopSize: () => void;
   openShopForBusiness: () => void;
+  setMobileTab: (tab: 'grill' | 'prep') => void;
 
   // Phase 3 Actions: Expansions, Marketing, Market, Staff
   upgradeGrillCapacity: () => void;
@@ -321,6 +336,8 @@ export interface GameStoreState {
   interactGrill: (grillId: string) => void;
   interactGrillByIndex: (index: number) => void;
   clearAllBurntGrills: () => void;
+  fillAllEmptyGrills: () => void;
+  collectAllGoldenGrills: () => void;
   cleanTable: (tableId: string) => boolean;
   selectCustomer: (customerId: string | null) => void;
   selectNextWaitingCustomer: () => void;
@@ -329,9 +346,13 @@ export interface GameStoreState {
   resetPlateDraft: () => void;
   serveSelectedCustomer: () => void;
 
-  // Phase 5 Actions: Full Chain Save / Load / Reset
+  // Phase 5 Actions: Full Chain Save / Load / Reset & Interactive Tutorial
   loadFromSave: (saveData: SavePayloadV1) => void;
   resetAllSaveData: () => void;
+  startTutorial: () => void;
+  nextTutorialStep: () => void;
+  skipTutorial: () => void;
+  completeTutorial: () => void;
 
   // End-of-day upgrades & progression
   buyUpgrade: (upgradeId: UpgradeId) => void;
@@ -735,6 +756,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   placingFurnitureId: null,
   selectedFurnitureId: null,
   movingFurnitureId: null,
+  buildCursorCell: null,
+  mobileTab: 'grill',
+  hasCompletedTutorial: false,
+  tutorialActive: false,
+  tutorialStep: 1,
+  tutorialFlags: {
+    collectedGolden: false,
+    assembledPlate: false,
+    servedCustomer: false,
+    cleanedDirtyTable: false,
+  },
   furniture: initialFurniture,
   ...initialDerived,
 
@@ -800,6 +832,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       1,
     );
     const marketing = computeMarketingEffects([], []);
+    const tutorialAlreadyDone = readStoredTutorialFlag();
 
     set({
       phase: 'MORNING_PREP',
@@ -819,6 +852,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       placingFurnitureId: null,
       selectedFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: null,
+      mobileTab: 'grill',
+      hasCompletedTutorial: tutorialAlreadyDone,
+      tutorialActive: !tutorialAlreadyDone,
+      tutorialStep: 1,
+      tutorialFlags: {
+        collectedGolden: false,
+        assembledPlate: false,
+        servedCustomer: false,
+        cleanedDirtyTable: false,
+      },
       furniture: freshFurniture,
       ...derived,
       activeCampaigns: [],
@@ -977,6 +1021,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       placingFurnitureId: null,
       selectedFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: null,
+      mobileTab: 'grill',
+      hasCompletedTutorial: Boolean(saveData.hasCompletedTutorial),
+      tutorialActive: false,
+      tutorialStep: 1,
+      tutorialFlags: {
+        collectedGolden: false,
+        assembledPlate: false,
+        servedCustomer: false,
+        cleanedDirtyTable: false,
+      },
       furniture: targetData.furniture.map((f) => ({ ...f })),
       ...derived,
       activeCampaigns: saveData.activeCampaigns.map((c) => ({ ...c })),
@@ -1029,12 +1084,97 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     clearGameStorage();
     get().startGame();
     set({
+      hasCompletedTutorial: false,
+      tutorialActive: true,
+      tutorialStep: 1,
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
         message: 'Đã xóa toàn bộ dữ liệu cũ và khởi nghiệp lại từ Ngày 1!',
       },
     });
+  },
+
+  setMobileTab: (tab) => {
+    set({ mobileTab: tab });
+  },
+
+  setBuildCursorCell: (cell) => {
+    const prev = get().buildCursorCell;
+    if (
+      prev === cell ||
+      (prev && cell && prev.gx === cell.gx && prev.gy === cell.gy)
+    ) {
+      return;
+    }
+    set({ buildCursorCell: cell });
+  },
+
+  placeBuildCursorFurniture: () => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' || !state.buildMode) return false;
+    const cell = state.buildCursorCell;
+    if (!cell) return false;
+    return get().placeOrMoveFurnitureAt(cell.gx, cell.gy);
+  },
+
+  startTutorial: () => {
+    const state = get();
+    if (state.phase === 'TITLE_MENU') return;
+    const initialStep: 1 | 2 | 6 =
+      state.phase === 'MORNING_PREP'
+        ? 1
+        : state.phase === 'DAY_SUMMARY'
+          ? 6
+          : 2;
+    soundEngine.playPop(540);
+    set({
+      phase: state.phase === 'PAUSED' ? 'PLAYING' : state.phase,
+      tutorialActive: true,
+      tutorialStep: initialStep,
+      mobileTab: initialStep === 2 ? 'grill' : state.mobileTab,
+      tutorialFlags: {
+        collectedGolden: false,
+        assembledPlate: false,
+        servedCustomer: false,
+        cleanedDirtyTable: false,
+      },
+    });
+  },
+
+  nextTutorialStep: () => {
+    const state = get();
+    if (!state.tutorialActive) return;
+    soundEngine.playPop(560);
+    if (state.tutorialStep >= 6) {
+      get().completeTutorial();
+      return;
+    }
+    const nextStep = (state.tutorialStep + 1) as 2 | 3 | 4 | 5 | 6;
+    set({
+      tutorialStep: nextStep,
+      mobileTab:
+        nextStep === 2 ? 'grill' : nextStep === 3 || nextStep === 4 ? 'prep' : state.mobileTab,
+    });
+  },
+
+  skipTutorial: () => {
+    get().completeTutorial();
+  },
+
+  completeTutorial: () => {
+    soundEngine.playUpgradeOrSummary();
+    set({
+      tutorialActive: false,
+      hasCompletedTutorial: true,
+      tutorialStep: 6,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: 'Đã hoàn thành hướng dẫn tân thủ! Chúc quán làm ăn phát tài!',
+      },
+    });
+    saveGameToStorage(get());
   },
 
   setPhase: (phase) => set({ phase }),
@@ -1082,6 +1222,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       buildMode: nextBuild,
       placingFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: null,
       selectedFurnitureId: nextBuild ? state.selectedFurnitureId : null,
     });
     if (!nextBuild) {
@@ -1093,12 +1234,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.phase !== 'MORNING_PREP') return;
     soundEngine.playPop(furnitureId ? 540 : 380);
+    const nextPlacing =
+      state.placingFurnitureId === furnitureId ? null : furnitureId;
     set({
       buildMode: true,
-      placingFurnitureId:
-        state.placingFurnitureId === furnitureId ? null : furnitureId,
+      placingFurnitureId: nextPlacing,
       selectedFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: nextPlacing
+        ? {
+            gx: Math.max(1, Math.floor(state.gridWidth / 2) - 1),
+            gy: Math.max(2, Math.floor(state.gridHeight / 2)),
+          }
+        : null,
       buildRotation: 0,
     });
   },
@@ -1107,7 +1255,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     if (state.phase !== 'MORNING_PREP' || !state.buildMode) return;
     if (!instanceId) {
-      set({ selectedFurnitureId: null, movingFurnitureId: null });
+      set({ selectedFurnitureId: null, movingFurnitureId: null, buildCursorCell: null });
       return;
     }
     const item = state.furniture.find((f) => f.id === instanceId);
@@ -1117,6 +1265,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedFurnitureId: item.id,
       placingFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: null,
       buildRotation: item.rotation,
     });
   },
@@ -1144,11 +1293,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       movingFurnitureId: item.id,
       selectedFurnitureId: item.id,
       placingFurnitureId: null,
+      buildCursorCell: { gx: item.x, gy: item.y },
       buildRotation: item.rotation,
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
-        message: `Đang di chuyển ${item.label}. Nhấn R để xoay, click ô xanh để đặt.`,
+        message: `Đang di chuyển ${item.label}. Nhấn R để xoay, chạm ô xanh để đặt.`,
       },
     });
   },
@@ -1158,10 +1308,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (state.phase !== 'MORNING_PREP') return;
     if (state.placingFurnitureId || state.movingFurnitureId) {
       soundEngine.playPop(360);
-      set({ placingFurnitureId: null, movingFurnitureId: null });
+      set({ placingFurnitureId: null, movingFurnitureId: null, buildCursorCell: null });
     } else if (state.selectedFurnitureId) {
       soundEngine.playPop(340);
-      set({ selectedFurnitureId: null });
+      set({ selectedFurnitureId: null, buildCursorCell: null });
     }
   },
 
@@ -1287,6 +1437,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         furniture: nextFurniture,
         movingFurnitureId: null,
         selectedFurnitureId: item.id,
+        buildCursorCell: null,
         ...derived,
         branches: snapshotActiveBranch(state, {
           furniture: nextFurniture,
@@ -1411,6 +1562,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         furniture: nextFurniture,
         placingFurnitureId: nextCash >= def.cost ? state.placingFurnitureId : null,
         selectedFurnitureId: nextCash >= def.cost ? null : newItem.id,
+        buildCursorCell: nextCash >= def.cost ? state.buildCursorCell : null,
         ...derived,
         branches: snapshotActiveBranch(state, {
           furniture: nextFurniture,
@@ -2297,6 +2449,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
     );
 
+    const nextTutorialStep =
+      state.tutorialActive && state.tutorialStep === 1 ? 2 : state.tutorialStep;
+
     soundEngine.playDoorBell();
     set({
       phase: 'PLAYING',
@@ -2304,14 +2459,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       placingFurnitureId: null,
       selectedFurnitureId: null,
       movingFurnitureId: null,
+      buildCursorCell: null,
       layoutValidation: validation,
       tables: cleanTables,
       staff: positionedStaff,
       readyPlates: [],
+      tutorialStep: nextTutorialStep,
+      mobileTab:
+        state.tutorialActive && state.tutorialStep === 1 ? 'grill' : state.mobileTab,
       gameMinutes: ECONOMY_CONFIG.dayStartMinute,
       displayMinute: ECONOMY_CONFIG.dayStartMinute,
       peakLabel: null,
-      spawnTimer: 1.2,
+      spawnTimer: state.tutorialActive ? 0.4 : 1.2,
       shipperSpawnTimer: 9,
       reviewerSpawnTimer: 20 + Math.random() * 14,
       feedback: {
@@ -2437,9 +2596,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         '+1 Khay giữ nóng',
       );
 
+      const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
       set({
         grills: nextGrills,
         warmingTrayCount: state.warmingTrayCount + 1,
+        tutorialFlags: { ...state.tutorialFlags, collectedGolden: true },
+        tutorialStep: shouldAdvanceTutorial ? 3 : state.tutorialStep,
+        mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
         feedback: {
           id: nextFeedbackId++,
           tone: 'success',
@@ -2503,6 +2666,156 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
+  fillAllEmptyGrills: () => {
+    const state = get();
+    if (state.phase !== 'PLAYING') return;
+    const emptyIndices: number[] = [];
+    state.grills.forEach((g, idx) => {
+      if (g.status === 'empty') emptyIndices.push(idx);
+    });
+    if (emptyIndices.length === 0) return;
+
+    const nextGrills = state.grills.map((g) => ({ ...g }));
+    let stockSuon = state.inventory.suon;
+    let nextCash = state.cash;
+    let emergencySpend = 0;
+    let placedCount = 0;
+    const emergencyCost =
+      Math.round((state.marketPrices.suon.price * 1.35) / 500) * 500;
+
+    for (const idx of emptyIndices) {
+      const target = nextGrills[idx];
+      if (stockSuon > 0) {
+        stockSuon -= 1;
+      } else if (nextCash >= emergencyCost) {
+        nextCash -= emergencyCost;
+        emergencySpend += emergencyCost;
+      } else {
+        break;
+      }
+
+      target.status = 'raw';
+      target.progress = 0;
+      target.pulse = 1;
+      placedCount += 1;
+      spawnParticleBurst(
+        state.particles,
+        target.x + 0.5,
+        target.y + 0.5,
+        'smoke',
+        5,
+        '#F5EFE6',
+      );
+    }
+
+    if (placedCount === 0) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Kho hết sườn và không đủ tiền mua gấp (${formatVND(emergencyCost)}).`,
+        },
+      });
+      return;
+    }
+
+    soundEngine.playSizzle('normal');
+    set({
+      grills: nextGrills,
+      cash: nextCash,
+      inventory: { ...state.inventory, suon: stockSuon },
+      dayStats:
+        emergencySpend > 0
+          ? {
+              ...state.dayStats,
+              ingredientCost: state.dayStats.ingredientCost + emergencySpend,
+            }
+          : state.dayStats,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: emergencySpend > 0 ? 'warning' : 'info',
+        message:
+          emergencySpend > 0
+            ? `Đã đặt ${placedCount} miếng sườn lên vỉ trống (mua gấp hết ${formatVND(emergencySpend)}).`
+            : `Đã đặt sườn đầy ${placedCount} vỉ trống (còn ${stockSuon} miếng trong kho).`,
+      },
+    });
+  },
+
+  collectAllGoldenGrills: () => {
+    const state = get();
+    if (state.phase !== 'PLAYING') return;
+    const goldenIndices: number[] = [];
+    state.grills.forEach((g, idx) => {
+      if (g.status === 'golden') goldenIndices.push(idx);
+    });
+    if (goldenIndices.length === 0) return;
+
+    const maxCap = getWarmingTrayCapacity(
+      state.upgrades,
+      state.furniture,
+      state.warmingTrayLevel,
+    );
+    if (state.warmingTrayCount >= maxCap) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Khay giữ nóng đã đầy (${maxCap}/${maxCap} miếng)! Hãy giao bớt sườn cho khách.`,
+        },
+      });
+      return;
+    }
+
+    const nextGrills = state.grills.map((g) => ({ ...g }));
+    let nextTray = state.warmingTrayCount;
+    let collected = 0;
+
+    for (const idx of goldenIndices) {
+      if (nextTray >= maxCap) break;
+      const target = nextGrills[idx];
+      target.status = 'empty';
+      target.progress = 0;
+      target.pulse = 1;
+      nextTray += 1;
+      collected += 1;
+      spawnParticleBurst(
+        state.particles,
+        target.x + 0.5,
+        target.y + 0.5,
+        'star',
+        7,
+        '#F59E0B',
+      );
+      pushFloatingText(
+        state.floatingTexts,
+        'Vàng thơm!',
+        target.x + 0.5,
+        target.y + 0.2,
+        '#FCD34D',
+        '+1 Khay',
+      );
+    }
+
+    if (collected === 0) return;
+    soundEngine.playPickUpPork();
+    const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
+    set({
+      grills: nextGrills,
+      warmingTrayCount: nextTray,
+      tutorialFlags: { ...state.tutorialFlags, collectedGolden: true },
+      tutorialStep: shouldAdvanceTutorial ? 3 : state.tutorialStep,
+      mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã gắp nhanh ${collected} miếng sườn vàng vào khay (${nextTray}/${maxCap}).`,
+      },
+    });
+  },
+
   cleanTable: (tableId) => {
     const state = get();
     if (state.phase !== 'PLAYING') return false;
@@ -2538,9 +2851,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       '#38BDF8',
     );
 
+    const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 5;
     set({
       tables: nextTables,
       staff: nextStaff,
+      tutorialFlags: { ...state.tutorialFlags, cleanedDirtyTable: true },
+      tutorialStep: shouldAdvanceTutorial ? 6 : state.tutorialStep,
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -2617,7 +2933,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ? state.plateDraft.filter((id) => id !== itemId)
       : [...state.plateDraft, itemId];
 
-    set({ plateDraft: nextDraft });
+    const selectedCust = state.customers.find(
+      (c) => c.id === state.selectedCustomerId && c.status === 'seated',
+    );
+    const plateMatchesOrder = Boolean(
+      selectedCust &&
+        selectedCust.orderItems.length === nextDraft.length &&
+        selectedCust.orderItems.every((id) => nextDraft.includes(id)),
+    );
+    const shouldAdvanceTutorial =
+      state.tutorialActive && state.tutorialStep === 3 && plateMatchesOrder;
+
+    set({
+      plateDraft: nextDraft,
+      tutorialFlags: plateMatchesOrder
+        ? { ...state.tutorialFlags, assembledPlate: true }
+        : state.tutorialFlags,
+      tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
+      mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
+    });
   },
 
   quickAssembleSelectedOrder: () => {
@@ -2642,8 +2976,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     soundEngine.playPop(640);
+    const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 3;
     set({
       plateDraft: [...customer.orderItems],
+      tutorialFlags: { ...state.tutorialFlags, assembledPlate: true },
+      tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
@@ -2786,6 +3123,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         (c) => c.status === 'seated' && !c.inDelivery,
       );
 
+      const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 4;
       soundEngine.playPop(620);
       set({
         cash: state.cash - emergencySpend,
@@ -2795,6 +3133,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         staff: nextStaff,
         selectedCustomerId: nextWaiting ? nextWaiting.id : null,
         plateDraft: ['com'],
+        tutorialFlags: { ...state.tutorialFlags, servedCustomer: true },
+        tutorialStep: shouldAdvanceTutorial ? 5 : state.tutorialStep,
         dayStats:
           emergencySpend > 0
             ? {
@@ -2900,7 +3240,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ? {
             ...c,
             status: (c.isTakeout ? 'leaving' : 'eating') as CustomerStatus,
-            eatTimer: c.isTakeout ? 0 : 4.5,
+            eatTimer: c.isTakeout ? 0 : state.tutorialActive && state.day === 1 ? 1.5 : 4.5,
             servedItems: [...draft],
             path: c.isTakeout
               ? buildCustomerWaypoints(
@@ -2970,6 +3310,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.activeBranchId,
     );
 
+    const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 4;
     set({
       cash: state.cash + orderPrice + tip - emergencySpend,
       reputation: nextRep,
@@ -2981,6 +3322,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       specialComboChance: nextSpecialCombo,
       nextDayReviewerBoost:
         customer.group === 'reviewer' ? 0.3 : state.nextDayReviewerBoost,
+      tutorialFlags: { ...state.tutorialFlags, servedCustomer: true },
+      tutorialStep: shouldAdvanceTutorial ? 5 : state.tutorialStep,
       dayStats: {
         ...state.dayStats,
         revenue: state.dayStats.revenue + orderPrice,
@@ -3205,6 +3548,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     // 2. Update Charcoal Grill Slots + Assistant Chef AI
     const goldenWindow = getGoldenWindow(state.upgrades);
+    const isTutorialProtection = state.tutorialActive && state.day === 1;
+    let tutorialStepOverride = state.tutorialStep;
     const cookRate =
       ECONOMY_CONFIG.grillZones.baseCookRatePerSec *
       (state.upgrades.includes('charcoal_fan') ? 1.25 : 1.0);
@@ -3231,7 +3576,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       if (grill.progress < 100) {
-        grill.progress = Math.min(100, grill.progress + dt * cookRate);
+        if (isTutorialProtection && grill.progress >= goldenWindow.start) {
+          grill.progress = Math.min(
+            goldenWindow.end - 1,
+            grill.progress + dt * cookRate * 0.25,
+          );
+        } else {
+          grill.progress = Math.min(100, grill.progress + dt * cookRate);
+        }
       }
 
       const prevStatus = grill.status;
@@ -3507,6 +3859,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             if (targetTable && targetTable.hasDirtyDishes) {
               targetTable.hasDirtyDishes = false;
               tablesMutated = true;
+              if (isTutorialProtection && tutorialStepOverride === 5) {
+                tutorialStepOverride = 6;
+              }
               soundEngine.playCleanTable();
               spawnParticleBurst(
                 state.particles,
@@ -3867,7 +4222,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       } else if (c.status === 'seated') {
         if (!c.inDelivery) {
           const decayRate = c.group === 'shipper' ? 1.4 : 1.0;
-          c.patience = Math.max(0, c.patience - dt * decayRate);
+          const decayMult = isTutorialProtection ? 0.25 : 1.0;
+          const minPatience = isTutorialProtection ? c.maxPatience * 0.28 : 0;
+          c.patience = Math.max(minPatience, c.patience - dt * decayRate * decayMult);
         }
         const tier = getPatienceTier(c.patience / c.maxPatience);
         if (tier !== c.patienceTier) {
@@ -4024,7 +4381,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    if (needsReactSync || cashDelta !== 0 || inventoryMutated || tablesMutated || readyPlatesMutated) {
+    if (
+      needsReactSync ||
+      cashDelta !== 0 ||
+      inventoryMutated ||
+      tablesMutated ||
+      readyPlatesMutated ||
+      tutorialStepOverride !== state.tutorialStep
+    ) {
       set({
         cash: state.cash + cashDelta,
         displayMinute: state.displayMinute,
@@ -4042,6 +4406,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         readyPlates: readyPlatesMutated ? [...state.readyPlates] : state.readyPlates,
         dayStats: dayStatsMutated ? nextDayStats : state.dayStats,
         nextDayReviewerBoost: nextReviewerBoost,
+        tutorialStep: tutorialStepOverride,
       });
     }
   },

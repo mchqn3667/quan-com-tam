@@ -55,8 +55,8 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
   const getGridCoords = (clientX: number, clientY: number): { gx: number; gy: number } => {
     const rect = canvas.getBoundingClientRect();
-    const px = clientX - rect.left;
-    const py = clientY - rect.top;
+    const px = ((clientX - rect.left) / Math.max(1, rect.width)) * logicalWidth;
+    const py = ((clientY - rect.top) / Math.max(1, rect.height)) * logicalHeight;
     const state = useGameStore.getState();
     const tile = Math.min(logicalWidth / state.gridWidth, logicalHeight / state.gridHeight);
     const offsetX = (logicalWidth - tile * state.gridWidth) / 2;
@@ -65,6 +65,29 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       gx: (px - offsetX) / tile,
       gy: (py - offsetY) / tile,
     };
+  };
+
+  const getEffectiveClientPoint = (
+    e: PointerEvent,
+    isBuildDraggingOrPlacing: boolean,
+  ) => {
+    const isTouch = e.pointerType === 'touch';
+    return {
+      clientX: e.clientX,
+      // Shift Build Mode ghost preview 36px above finger on touchscreens so cell stays visible
+      clientY: isTouch && isBuildDraggingOrPlacing ? e.clientY - 36 : e.clientY,
+    };
+  };
+
+  const getMobileHitPaddingGrid = (e: PointerEvent): number => {
+    const isTouchOrMobile = e.pointerType === 'touch' || window.innerWidth < 768;
+    if (!isTouchOrMobile) return 0;
+    const state = useGameStore.getState();
+    const tile = Math.max(
+      16,
+      Math.min(logicalWidth / state.gridWidth, logicalHeight / state.gridHeight),
+    );
+    return 14 / tile;
   };
 
   const getPlacementCell = (gx: number, gy: number) => {
@@ -95,7 +118,6 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
   const onPointerMove = (e: PointerEvent) => {
     const state = useGameStore.getState();
-    const { gx, gy } = getGridCoords(e.clientX, e.clientY);
 
     if (state.phase === 'MORNING_PREP' && state.buildMode) {
       hoverTarget = { kind: null, id: null };
@@ -113,17 +135,22 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       }
 
       const latest = useGameStore.getState();
+      const isActivePlaceOrMove = Boolean(
+        latest.placingFurnitureId || latest.movingFurnitureId,
+      );
+      const eff = getEffectiveClientPoint(e, isActivePlaceOrMove);
+      const { gx, gy } = getGridCoords(eff.clientX, eff.clientY);
       const { cx, cy } = getPlacementCell(gx, gy);
-      const hitItem =
-        !latest.placingFurnitureId && !latest.movingFurnitureId
-          ? hitTestFurniture(latest, gx, gy)
-          : null;
+      const hitItem = !isActivePlaceOrMove ? hitTestFurniture(latest, gx, gy) : null;
 
       buildHover = {
         gx: cx,
         gy: cy,
         hoveredItemId: hitItem ? hitItem.id : null,
       };
+      if (isActivePlaceOrMove) {
+        latest.setBuildCursorCell({ gx: cx, gy: cy });
+      }
 
       if (latest.movingFurnitureId) {
         canvas.style.cursor = 'grabbing';
@@ -146,7 +173,8 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       return;
     }
 
-    hoverTarget = hitTestShop(state, gx, gy);
+    const { gx, gy } = getGridCoords(e.clientX, e.clientY);
+    hoverTarget = hitTestShop(state, gx, gy, getMobileHitPaddingGrid(e));
     canvas.style.cursor = hoverTarget.kind ? 'pointer' : 'default';
   };
 
@@ -160,7 +188,6 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
   const onPointerDown = (e: PointerEvent) => {
     const state = useGameStore.getState();
-    const { gx, gy } = getGridCoords(e.clientX, e.clientY);
 
     if (state.phase === 'MORNING_PREP' && state.buildMode) {
       if (e.button === 2) {
@@ -170,13 +197,30 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
         state.cancelBuildAction();
         return;
       }
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.pointerType !== 'touch') return;
 
-      if (state.placingFurnitureId || state.movingFurnitureId) {
+      const isActivePlaceOrMove = Boolean(
+        state.placingFurnitureId || state.movingFurnitureId,
+      );
+      const eff = getEffectiveClientPoint(e, isActivePlaceOrMove);
+      const { gx, gy } = getGridCoords(eff.clientX, eff.clientY);
+
+      if (isActivePlaceOrMove) {
         const { cx, cy } = getPlacementCell(gx, gy);
-        state.placeOrMoveFurnitureAt(cx, cy);
-        dragCandidate = null;
-        didDragMove = false;
+        if (e.pointerType === 'touch') {
+          state.setBuildCursorCell({ gx: cx, gy: cy });
+          buildHover = { gx: cx, gy: cy, hoveredItemId: null };
+          dragCandidate = {
+            id: state.movingFurnitureId ?? state.placingFurnitureId ?? 'place',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+          };
+          didDragMove = false;
+        } else {
+          state.placeOrMoveFurnitureAt(cx, cy);
+          dragCandidate = null;
+          didDragMove = false;
+        }
         return;
       }
 
@@ -198,10 +242,19 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
     }
 
     if (state.phase !== 'PLAYING') return;
-    const hit = hitTestShop(state, gx, gy);
+    const { gx, gy } = getGridCoords(e.clientX, e.clientY);
+    const hit = hitTestShop(state, gx, gy, getMobileHitPaddingGrid(e));
 
     if (hit.kind === 'customer' && hit.id) {
-      state.selectCustomer(hit.id);
+      if (
+        state.tutorialActive &&
+        state.tutorialStep === 4 &&
+        state.selectedCustomerId === hit.id
+      ) {
+        state.serveSelectedCustomer();
+      } else {
+        state.selectCustomer(hit.id);
+      }
     } else if (hit.kind === 'dirty_table' && hit.id) {
       state.cleanTable(hit.id);
     } else if (hit.kind === 'grill' && hit.id) {
@@ -213,15 +266,22 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
   const onPointerUp = (e: PointerEvent) => {
     const state = useGameStore.getState();
-    if (
-      state.phase === 'MORNING_PREP' &&
-      state.buildMode &&
-      didDragMove &&
-      state.movingFurnitureId
-    ) {
-      const { gx, gy } = getGridCoords(e.clientX, e.clientY);
-      const { cx, cy } = getPlacementCell(gx, gy);
-      state.placeOrMoveFurnitureAt(cx, cy);
+    if (state.phase === 'MORNING_PREP' && state.buildMode) {
+      if (didDragMove && state.movingFurnitureId) {
+        const eff = getEffectiveClientPoint(e, true);
+        const { gx, gy } = getGridCoords(eff.clientX, eff.clientY);
+        const { cx, cy } = getPlacementCell(gx, gy);
+        state.placeOrMoveFurnitureAt(cx, cy);
+      } else if (
+        e.pointerType === 'touch' &&
+        didDragMove &&
+        state.placingFurnitureId
+      ) {
+        const eff = getEffectiveClientPoint(e, true);
+        const { gx, gy } = getGridCoords(eff.clientX, eff.clientY);
+        const { cx, cy } = getPlacementCell(gx, gy);
+        state.placeOrMoveFurnitureAt(cx, cy);
+      }
     }
     dragCandidate = null;
     didDragMove = false;

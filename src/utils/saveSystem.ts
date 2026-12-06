@@ -25,6 +25,7 @@ export interface SavePayloadV1 {
   saveVersion: 1;
   savedAt: string;
   savedPhase: 'MORNING_PREP' | 'DAY_SUMMARY';
+  hasCompletedTutorial?: boolean;
   day: number;
   money: number;
   stars: number;
@@ -78,6 +79,7 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     saveVersion: SAVE_VERSION,
     savedAt: new Date().toISOString(),
     savedPhase: state.phase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP',
+    hasCompletedTutorial: state.hasCompletedTutorial,
     day: state.day,
     money: state.cash,
     stars: state.reputation,
@@ -266,6 +268,10 @@ export function parseAndValidateSave(
       savedAt:
         typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
       savedPhase,
+      hasCompletedTutorial:
+        typeof obj.hasCompletedTutorial === 'boolean'
+          ? obj.hasCompletedTutorial
+          : true,
       day: obj.day,
       money: obj.money,
       stars: obj.stars,
@@ -334,6 +340,10 @@ export function loadGameFromStorage(): SavePayloadV1 | null {
   } catch {
     return null;
   }
+}
+
+export function readStoredTutorialFlag(): boolean {
+  return Boolean(loadGameFromStorage()?.hasCompletedTutorial);
 }
 
 export function clearGameStorage(): void {

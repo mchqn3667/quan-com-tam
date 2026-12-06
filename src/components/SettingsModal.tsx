@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChefHat,
   Download,
   RotateCcw,
   Settings,
@@ -17,6 +18,7 @@ import {
   loadGameFromStorage,
   parseAndValidateSave,
 } from '../utils/saveSystem';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -36,6 +38,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const activeBranchId = useGameStore((s) => s.activeBranchId);
   const loadFromSave = useGameStore((s) => s.loadFromSave);
   const resetAllSaveData = useGameStore((s) => s.resetAllSaveData);
+  const startTutorial = useGameStore((s) => s.startTutorial);
 
   const existingLocalSave = loadGameFromStorage();
 
@@ -93,15 +96,11 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-5"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cài đặt, Sao lưu & Hướng dẫn"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#443A31] bg-[#FBF7EE] text-[#231C16] shadow-2xl">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5DCCB] bg-[#1C1815] px-5 py-3.5 text-[#F6F1E7]">
+    <BottomSheetModal
+      maxWidthClass="md:max-w-2xl"
+      ariaLabel="Cài đặt, Sao lưu & Hướng dẫn"
+      header={
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#E5DCCB] bg-[#1C1815] px-4 py-3 text-[#F6F1E7] sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <Settings className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
             <div className="min-w-0">
@@ -124,9 +123,31 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             <X className="h-5 w-5" />
           </button>
         </div>
-
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-5 sm:p-6">
+      }
+      bodyClassName="flex-1 overflow-y-auto overflow-x-hidden bg-[#FBF7EE] p-4 space-y-5 sm:p-6"
+      footer={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              startTutorial();
+              onClose();
+            }}
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#D4841A] bg-[#FFFBEB] px-3 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7]"
+          >
+            <ChefHat className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Xem lại hướng dẫn tân thủ</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex min-h-[44px] items-center justify-center rounded-xl bg-[#27211D] px-5 text-xs font-bold text-white hover:bg-[#3A3129]"
+          >
+            Đóng
+          </button>
+        </div>
+      }
+    >
           {/* Status Banner */}
           {statusMessage && (
             <div
@@ -264,8 +285,6 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               </li>
             </ol>
           </section>
-        </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

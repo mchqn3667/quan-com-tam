@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ShoppingBasket, Sparkles, X } from 'lucide-react';
 import { MARKET_INGREDIENTS, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface MarketModalProps {
   onClose: () => void;
@@ -23,13 +24,9 @@ export function MarketModal({ onClose }: MarketModalProps) {
   );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#171310]/82 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="market-modal-title"
-    >
-      <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#4A3F35] bg-[#F6F2EA] text-[#231C16] shadow-2xl">
+    <BottomSheetModal
+      ariaLabelledBy="market-modal-title"
+      header={
         <div className="flex items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <ShoppingBasket className="h-5 w-5 shrink-0 text-[#FCD34D]" aria-hidden="true" />
@@ -57,31 +54,42 @@ export function MarketModal({ onClose }: MarketModalProps) {
             </button>
           </div>
         </div>
-
-        <div className="space-y-4 overflow-y-auto overflow-x-hidden p-4 sm:p-6">
-          {/* Quick Restock Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D6CCB9] bg-[#EFE9DC] px-4 py-3">
-            <div>
-              <div className="text-xs font-bold text-[#231C16]">
-                Tin chợ hôm nay: {dailyEvent.title}
-              </div>
-              <p className="text-xs text-[#574C40]">
-                Mức tồn kho khuyến nghị cho {tables.length} bàn hiện tại:{' '}
-                <strong className="font-mono-num text-[#1F5E55]">
-                  ~{recommendedTarget} phần/món
-                </strong>
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={quickRestockRecommended}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#1F5E55] px-4 text-xs font-bold text-white transition-colors hover:bg-[#164740] whitespace-nowrap"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Nhập nhanh theo sức chứa quán</span>
-            </button>
+      }
+      bodyClassName="flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4 sm:p-6"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={quickRestockRecommended}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1F5E55] px-4 text-xs font-bold text-white transition-colors hover:bg-[#164740]"
+          >
+            <Sparkles className="h-4 w-4 shrink-0" />
+            <span>Nhập nhanh theo sức chứa</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#C7BEB0] bg-white px-5 text-xs font-bold text-[#231C16] hover:bg-[#FAF7F2]"
+          >
+            Xong
+          </button>
+        </div>
+      }
+    >
+      {/* Quick Restock Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D6CCB9] bg-[#EFE9DC] px-4 py-3">
+        <div>
+          <div className="text-xs font-bold text-[#231C16]">
+            Tin chợ hôm nay: {dailyEvent.title}
           </div>
+          <p className="text-xs text-[#574C40]">
+            Mức tồn kho khuyến nghị cho {tables.length} bàn hiện tại:{' '}
+            <strong className="font-mono-num text-[#1F5E55]">
+              ~{recommendedTarget} phần/món
+            </strong>
+          </p>
+        </div>
+      </div>
 
           {/* 6 Ingredients Grid */}
           <div className="grid gap-3 md:grid-cols-2">
@@ -185,8 +193,6 @@ export function MarketModal({ onClose }: MarketModalProps) {
               );
             })}
           </div>
-        </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }
