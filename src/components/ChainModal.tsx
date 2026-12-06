@@ -41,7 +41,7 @@ export function ChainModal({ onClose }: ChainModalProps) {
 
   return (
     <BottomSheetModal
-      maxWidthClass="md:max-w-5xl"
+      maxWidthClass="md:max-w-2xl lg:max-w-3xl xl:max-w-5xl"
       ariaLabelledBy="chain-modal-title"
       header={
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6CCB9] bg-[#231D18] px-4 py-3 text-[#F6F1E7] sm:px-6 sm:py-4">

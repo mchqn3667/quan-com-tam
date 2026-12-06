@@ -182,7 +182,7 @@ export function MarketModal({ onClose }: MarketModalProps) {
                         type="button"
                         onClick={() => buyIngredient(ing.id, 5)}
                         disabled={cash < entry.price * 5}
-                        className="h-8 rounded-lg border border-[#D6CCB9] bg-[#FAF7F2] px-2.5 font-mono-num text-xs font-bold text-[#231C16] hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="min-h-[44px] rounded-lg border border-[#D6CCB9] bg-[#FAF7F2] px-2.5 font-mono-num text-xs font-bold text-[#231C16] hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         +5 ({formatVND(entry.price * 5)})
                       </button>
@@ -190,7 +190,7 @@ export function MarketModal({ onClose }: MarketModalProps) {
                         type="button"
                         onClick={() => buyIngredient(ing.id, 20)}
                         disabled={cash < entry.price * 20}
-                        className="h-8 rounded-lg bg-[#C84B24] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
+                        className="min-h-[44px] rounded-lg bg-[#C84B24] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
                       >
                         +20 ({formatVND(entry.price * 20)})
                       </button>
@@ -267,7 +267,7 @@ export function MarketModal({ onClose }: MarketModalProps) {
                         type="button"
                         onClick={() => buyDrink(drink.id, 5)}
                         disabled={cash < drink.wholesaleCost * 5 || remainSpace <= 0}
-                        className="h-8 rounded-lg border border-[#D6CCB9] bg-[#FAF7F2] px-2.5 font-mono-num text-xs font-bold text-[#231C16] hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="min-h-[44px] rounded-lg border border-[#D6CCB9] bg-[#FAF7F2] px-2.5 font-mono-num text-xs font-bold text-[#231C16] hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         +5 ({formatVND(drink.wholesaleCost * 5)})
                       </button>
@@ -275,7 +275,7 @@ export function MarketModal({ onClose }: MarketModalProps) {
                         type="button"
                         onClick={() => buyDrink(drink.id, 12)}
                         disabled={cash < drink.wholesaleCost * 12 || remainSpace <= 0}
-                        className="h-8 rounded-lg bg-[#0284C7] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
+                        className="min-h-[44px] rounded-lg bg-[#0284C7] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
                       >
                         +12 ({formatVND(drink.wholesaleCost * 12)})
                       </button>

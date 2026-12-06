@@ -155,9 +155,9 @@ export default function App() {
     <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#1C1815] select-none pb-[env(safe-area-inset-bottom)]">
       <TopHud />
 
-      {/* Main 2-Zone Split: Cozy Saigon Dynamic Canvas (42% top on <768px) + Kitchen/Order Panel (58% bottom) */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        <main className="h-[42%] min-h-0 w-full md:h-auto md:flex-1">
+      {/* 3-Tier Layout: Mobile (<768px 42/58 tabs) · iPad Portrait (768-1023px 50/50 2-col) · iPad Landscape (1024-1279px 60/40) · Desktop (>=1280px) */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <main className="h-[42%] min-h-0 w-full md:h-[50%] lg:h-auto lg:flex-[3] xl:flex-1">
           <ShopCanvas />
         </main>
 
@@ -167,7 +167,7 @@ export default function App() {
               ? 'Bảng chuẩn bị và nâng cấp mặt bằng'
               : 'Bảng điều khiển bếp và lắp ráp'
           }
-          className="flex h-[58%] min-h-0 w-full flex-col overflow-hidden border-t border-[#3A3129] bg-[#F6F2EA] md:h-auto md:w-[390px] md:shrink-0 md:border-t-0 md:border-l lg:w-[410px] xl:w-[430px]"
+          className="flex h-[58%] min-h-0 w-full flex-col overflow-hidden border-t border-[#3A3129] bg-[#F6F2EA] md:h-[50%] lg:h-auto lg:flex-[2] lg:min-w-[380px] lg:max-w-[460px] lg:border-t-0 lg:border-l xl:w-[430px] xl:flex-none"
         >
           {phase === 'MORNING_PREP' ? (
             <BuildToolbar />
@@ -318,15 +318,21 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:flex md:flex-col">
-                <div className={mobileTab === 'grill' ? 'block' : 'hidden md:block'}>
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:grid md:grid-cols-12 md:divide-x md:divide-[#D6CCB9] md:overflow-hidden lg:flex lg:flex-col lg:divide-x-0 lg:overflow-y-auto">
+                <div
+                  className={
+                    mobileTab === 'grill'
+                      ? 'block md:col-span-5 md:overflow-y-auto lg:block lg:overflow-visible'
+                      : 'hidden md:col-span-5 md:block md:overflow-y-auto lg:block lg:overflow-visible'
+                  }
+                >
                   <GrillPanel />
                 </div>
                 <div
                   className={
                     mobileTab === 'prep'
-                      ? 'flex min-h-full flex-col md:min-h-0 md:flex-1'
-                      : 'hidden md:flex md:min-h-0 md:flex-1 md:flex-col'
+                      ? 'flex min-h-full flex-col md:col-span-7 md:min-h-0 md:overflow-y-auto lg:min-h-0 lg:flex-1 lg:overflow-visible'
+                      : 'hidden md:col-span-7 md:flex md:min-h-0 md:flex-col md:overflow-y-auto lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-visible'
                   }
                 >
                   <PrepStation />

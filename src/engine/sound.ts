@@ -377,6 +377,40 @@ class SoundEngine {
       osc.stop(t + 0.45);
     });
   }
+
+  /** Playful happy double "gâu gâu!" bark when petting the 50kg Fat Golden Dog mascot */
+  public playDogBark() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    [0, 0.14].forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = 'sawtooth';
+      const baseFreq = idx === 0 ? 310 : 345;
+      osc.frequency.setValueAtTime(baseFreq * 0.85, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.15, t + 0.025);
+      osc.frequency.exponentialRampToValueAtTime(165, t + 0.1);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(920, t);
+      filter.Q.setValueAtTime(2.5, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.12, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

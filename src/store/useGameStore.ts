@@ -103,7 +103,11 @@ import {
   validateLayout,
 } from '../engine/pathfinding';
 import {
+  FAT_DOG_BARK_LINES,
+  FatDogEntity,
   LegacyStaffRole,
+  OwnerCatEntity,
+  OwnerCatTask,
   ReadyPlateOrder,
   STAFF_CATALOG,
   StaffLevel,
@@ -112,9 +116,12 @@ import {
   clampStaffLevel,
   computeCashierTurnoverMultiplier,
   computeTotalDailyPayroll,
+  createInitialFatDog,
+  createInitialOwnerCat,
   getStaffHomePositions,
   getStaffUpgradeCost,
   normalizeStaffRole,
+  pickWalkableSpot,
 } from '../engine/staffAI';
 import { soundEngine } from '../engine/sound';
 import {
@@ -202,7 +209,7 @@ export interface Particle {
   life: number;
   maxLife: number;
   color: string;
-  kind: 'smoke' | 'spark' | 'star' | 'ash';
+  kind: 'smoke' | 'spark' | 'star' | 'ash' | 'heart';
 }
 
 export interface DayStats {
@@ -281,8 +288,10 @@ export interface GameStoreState {
   drinkInventory: DrinkInventoryMap;
   marketPrices: MarketPriceMap;
 
-  // Phase 3: AI Staff, Daily Events & Customer Groups
+  // Phase 3: AI Staff, Owner Cat, Fat Dog Mascot & Customer Groups
   staff: StaffMemberEntity[];
+  ownerCat: OwnerCatEntity;
+  fatDog: FatDogEntity;
   readyPlates: ReadyPlateOrder[];
   dailyEvent: DailyEventInfo;
   isPowerOutageActive: boolean;
@@ -413,6 +422,7 @@ export interface GameStoreState {
   claimAchievement: (achievementId: AchievementId) => void;
   dismissLevelUpModal: () => void;
   dismissAchievementToast: (toastId: string) => void;
+  petFatDog: () => void;
 
   // 60fps Engine Tick
   stepSimulation: (dt: number) => void;
@@ -1021,6 +1031,53 @@ function getRequiredPlateIngredients(draft: MenuItemId[]): IngredientId[] {
   return list;
 }
 
+function buildShopMascots(fixtures: GridFixture[], pathGrid: PathGrid) {
+  const counter = fixtures.find((f) => f.type === 'counter');
+  const door = fixtures.find((f) => f.type === 'door');
+  const counterPos: GridPoint = counter
+    ? { x: counter.x, y: counter.y }
+    : { x: 1, y: 1 };
+  const doorPos: GridPoint = door
+    ? { x: door.x, y: door.y }
+    : { x: Math.floor(pathGrid.width / 2), y: pathGrid.height - 1 };
+
+  return {
+    ownerCat: createInitialOwnerCat({ counterPos, pathGrid }),
+    fatDog: createInitialFatDog({ doorPos, pathGrid }),
+  };
+}
+
+function directOwnerCat(
+  state: GameStoreState,
+  task: OwnerCatTask,
+  targetPos: GridPoint,
+  opts?: {
+    carryingItems?: MenuItemId[] | null;
+    carryingDrink?: DrinkId | null;
+    pendingCleanTableId?: string | null;
+    waitTimer?: number;
+  },
+): OwnerCatEntity {
+  const path = buildStaffWaypoints(
+    state.pathGrid,
+    { x: state.ownerCat.x, y: state.ownerCat.y },
+    targetPos,
+  );
+  return {
+    ...state.ownerCat,
+    task,
+    targetX: targetPos.x,
+    targetY: targetPos.y,
+    path,
+    pathIndex: 0,
+    waitTimer: opts?.waitTimer ?? 0.65,
+    actionAnimTimer: 0.85,
+    carryingItems: opts?.carryingItems ?? null,
+    carryingDrink: opts?.carryingDrink ?? null,
+    pendingCleanTableId: opts?.pendingCleanTableId ?? null,
+  };
+}
+
 const initialBranches = createInitialBranchesMap();
 const initialFurniture = initialBranches.xom_chieu.furniture;
 const initialDerived = deriveShopLayout(
@@ -1029,6 +1086,10 @@ const initialDerived = deriveShopLayout(
   initialFurniture,
   1,
   1,
+);
+const initialMascots = buildShopMascots(
+  initialDerived.fixtures,
+  initialDerived.pathGrid,
 );
 const initialMarketing = computeMarketingEffects([], []);
 
@@ -1083,6 +1144,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   marketPrices: generateMorningMarketPrices(1.0),
 
   staff: [],
+  ownerCat: initialMascots.ownerCat,
+  fatDog: initialMascots.fatDog,
   readyPlates: [],
   dailyEvent: DAILY_EVENTS_CATALOG.sunny,
   isPowerOutageActive: false,
@@ -1189,6 +1252,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       drinkInventory: getStarterDrinkInventory(),
       marketPrices: generateMorningMarketPrices(1.0),
       staff: [],
+      ...buildShopMascots(derived.fixtures, derived.pathGrid),
       readyPlates: [],
       dailyEvent: DAILY_EVENTS_CATALOG.sunny,
       isPowerOutageActive: false,
@@ -1365,6 +1429,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       drinkInventory: { ...(saveData.drinkInventory ?? getStarterDrinkInventory()) },
       marketPrices: { ...saveData.marketPrices },
       staff: positionedStaff,
+      ...buildShopMascots(derived.fixtures, derived.pathGrid),
       readyPlates: [],
       dailyEvent,
       isPowerOutageActive: false,
@@ -2184,6 +2249,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cash: state.cash - nextTier.upgradeCost,
       furniture: nextFurniture,
       ...derived,
+      ...buildShopMascots(derived.fixtures, derived.pathGrid),
       branches: snapshotActiveBranch(state, {
         expansionLevel: nextTier.level,
         gridWidth: nextTier.gridWidth,
@@ -2919,6 +2985,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       furniture: targetData.furniture,
       staff: positionedStaff,
       ...derived,
+      ...buildShopMascots(derived.fixtures, derived.pathGrid),
       warmingTrayCount: Math.min(maxCap, 1),
       placingFurnitureId: null,
       selectedFurnitureId: null,
@@ -3017,6 +3084,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       layoutValidation: validation,
       tables: cleanTables,
       staff: positionedStaff,
+      ...buildShopMascots(state.fixtures, state.pathGrid),
       readyPlates: [],
       tutorialStep: nextTutorialStep,
       mobileTab:
@@ -3083,8 +3151,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         hasStock ? 'Đặt sườn' : 'Mua gấp (+35%)',
       );
 
+      const ownerAtGrill = directOwnerCat(
+        state,
+        'TEND_GRILL',
+        { x: target.x + 0.5, y: target.y + 1.2 },
+      );
+
       set({
         grills: nextGrills,
+        ownerCat: ownerAtGrill,
         cash: hasStock ? state.cash : state.cash - emergencyCost,
         inventory: hasStock
           ? { ...state.inventory, suon: state.inventory.suon - 1 }
@@ -3168,9 +3243,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         { xpGained: XP_REWARDS.goldenPorkPickup, goldenPork: 1 },
       );
 
+      const ownerCollectGrill = directOwnerCat(
+        state,
+        'TEND_GRILL',
+        { x: target.x + 0.5, y: target.y + 1.2 },
+      );
+
       const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
       set({
         grills: nextGrills,
+        ownerCat: ownerCollectGrill,
         warmingTrayCount: state.warmingTrayCount + 1,
         cash: prog.cash,
         inventory: prog.inventory,
@@ -3207,8 +3289,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       spawnParticleBurst(state.particles, tx, ty, 'ash', 10, '#57534E');
       pushFloatingText(state.floatingTexts, 'Vứt sườn cháy', tx, ty - 0.2, '#FCA5A5');
 
+      const ownerTrashGrill = directOwnerCat(
+        state,
+        'TEND_GRILL',
+        { x: tx, y: ty + 0.6 },
+      );
+
       set({
         grills: nextGrills,
+        ownerCat: ownerTrashGrill,
         feedback: {
           id: nextFeedbackId++,
           tone: 'warning',
@@ -3241,8 +3330,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         '#FCA5A5',
       );
     }
+    const firstGrill = state.grills[0];
     set({
       grills: nextGrills,
+      ownerCat: directOwnerCat(state, 'TEND_GRILL', {
+        x: trash ? trash.x + 0.5 : (firstGrill?.x ?? 5) + 0.5,
+        y: trash ? trash.y + 1.1 : (firstGrill?.y ?? 1) + 1.2,
+      }),
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
@@ -3305,9 +3399,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const gAnchor = state.grills[emptyIndices[0]] ?? state.grills[0];
     soundEngine.playSizzle('normal');
     set({
       grills: nextGrills,
+      ownerCat: gAnchor
+        ? directOwnerCat(state, 'TEND_GRILL', { x: gAnchor.x + 0.5, y: gAnchor.y + 1.2 })
+        : state.ownerCat,
       cash: nextCash,
       inventory: { ...state.inventory, suon: stockSuon },
       dayStats:
@@ -3404,9 +3502,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       { xpGained: XP_REWARDS.goldenPorkPickup * collected, goldenPork: collected },
     );
 
+    const gAnchor = state.grills[goldenIndices[0]] ?? state.grills[0];
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
     set({
       grills: nextGrills,
+      ownerCat: gAnchor
+        ? directOwnerCat(state, 'TEND_GRILL', { x: gAnchor.x + 0.5, y: gAnchor.y + 1.2 })
+        : state.ownerCat,
       warmingTrayCount: nextTray,
       cash: prog.cash,
       inventory: prog.inventory,
@@ -3485,6 +3587,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       tables: nextTables,
       staff: nextStaff,
+      ownerCat: directOwnerCat(
+        state,
+        'CLEAN_TABLE',
+        { x: table.seatX, y: table.seatY },
+        { pendingCleanTableId: table.id },
+      ),
       cash: prog.cash,
       inventory: prog.inventory,
       giftInventory: prog.giftInventory,
@@ -3599,9 +3707,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const shouldAdvanceTutorial =
       state.tutorialActive && state.tutorialStep === 3 && plateMatchesOrder;
 
+    const counterPos = state.fixtures.find((f) => f.type === 'counter');
     set({
       lockedOrderId: state.selectedCustomerId,
       plateDraft: nextDraft,
+      ownerCat: directOwnerCat(state, 'PREP_COUNTER', {
+        x: (counterPos?.x ?? 1) + 1.2,
+        y: (counterPos?.y ?? 1) + 2.2,
+      }),
       tutorialFlags: plateMatchesOrder
         ? { ...state.tutorialFlags, assembledPlate: true }
         : state.tutorialFlags,
@@ -3657,9 +3770,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const shouldAdvanceTutorial =
       state.tutorialActive && state.tutorialStep === 3 && orderMatches;
 
+    const counterPos = state.fixtures.find((f) => f.type === 'counter');
     set({
       lockedOrderId: state.selectedCustomerId,
       drinkDraft: nextDrink,
+      ownerCat: directOwnerCat(state, 'PREP_COUNTER', {
+        x: (counterPos?.x ?? 1) + 1.2,
+        y: (counterPos?.y ?? 1) + 2.2,
+      }),
       tutorialFlags: orderMatches
         ? { ...state.tutorialFlags, assembledPlate: true }
         : state.tutorialFlags,
@@ -3698,11 +3816,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } else {
       soundEngine.playPop(640);
     }
+    const counterPos = state.fixtures.find((f) => f.type === 'counter');
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 3;
     set({
       lockedOrderId: customer.id,
       plateDraft: [...customer.orderItems],
       drinkDraft: autoDrink,
+      ownerCat: directOwnerCat(state, 'PREP_COUNTER', {
+        x: (counterPos?.x ?? 1) + 1.2,
+        y: (counterPos?.y ?? 1) + 2.2,
+      }),
       tutorialFlags: { ...state.tutorialFlags, assembledPlate: true },
       tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
       feedback: {
@@ -4076,6 +4199,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       cash: prog.cash,
       reputation: nextRep,
+      ownerCat: directOwnerCat(
+        state,
+        'DELIVER_ORDER',
+        { x: customer.x, y: customer.y },
+        { carryingItems: [...draft], carryingDrink: usedDrink, waitTimer: 0.75 },
+      ),
       inventory: prog.inventory,
       drinkInventory: nextDrinks,
       giftInventory: prog.giftInventory,
@@ -4241,6 +4370,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }));
   },
 
+  petFatDog: () => {
+    const state = get();
+    soundEngine.playDogBark();
+    const quote =
+      FAT_DOG_BARK_LINES[Math.floor(Math.random() * FAT_DOG_BARK_LINES.length)];
+    spawnParticleBurst(
+      state.particles,
+      state.fatDog.x,
+      state.fatDog.y - 0.35,
+      'heart',
+      7,
+      '#FB7185',
+    );
+    pushFloatingText(
+      state.floatingTexts,
+      '❤️ Gâu gâu!',
+      state.fatDog.x,
+      state.fatDog.y - 0.55,
+      '#FB7185',
+      quote,
+    );
+    set({
+      fatDog: {
+        ...state.fatDog,
+        barkTimer: 3.4,
+        barkText: quote,
+      },
+    });
+  },
+
   buyUpgrade: (upgradeId) => {
     const state = get();
     const upgrade = SHOP_UPGRADES.find((u) => u.id === upgradeId);
@@ -4328,6 +4487,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
       ),
       staff: resetStaff,
+      ...buildShopMascots(state.fixtures, state.pathGrid),
       readyPlates: [],
       warmingTrayCount: Math.min(maxCap, 1),
       activeCampaigns: nextCampaigns,
@@ -4400,6 +4560,116 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
       if (p.life >= p.maxLife) {
         state.particles.splice(i, 1);
+      }
+    }
+
+    // Animate Owner Cat (always active A* patrolling & reacting) & 50kg Fat Dog Mascot
+    {
+      const cat = state.ownerCat;
+      if (cat.actionAnimTimer > 0) {
+        cat.actionAnimTimer = Math.max(0, cat.actionAnimTimer - rawDt);
+      }
+      const catTarget = cat.path[cat.pathIndex];
+      if (catTarget) {
+        const dx = catTarget.x - cat.x;
+        const dy = catTarget.y - cat.y;
+        const dist = Math.hypot(dx, dy);
+        const speedMult = cat.task === 'PATROL' ? 1.85 : 3.9;
+        const step = rawDt * speedMult;
+        cat.walkPhase += rawDt * (cat.task === 'PATROL' ? 9 : 15);
+        if (dist <= step) {
+          cat.x = catTarget.x;
+          cat.y = catTarget.y;
+          cat.pathIndex += 1;
+        } else {
+          cat.x += (dx / dist) * step;
+          cat.y += (dy / dist) * step;
+        }
+      } else {
+        if (cat.carryingItems || cat.carryingDrink) {
+          cat.carryingItems = null;
+          cat.carryingDrink = null;
+        }
+        cat.waitTimer -= rawDt;
+        if (cat.waitTimer <= 0) {
+          const counter = state.fixtures.find((f) => f.type === 'counter');
+          const firstGrill = state.grills[0];
+          const door = state.fixtures.find((f) => f.type === 'door');
+          const patrolPool: GridPoint[] = [
+            { x: cat.homeX, y: cat.homeY },
+            counter
+              ? { x: Math.floor(counter.x + 1), y: Math.min(state.gridHeight - 1, Math.floor(counter.y + 2)) }
+              : { x: 2, y: 3 },
+            firstGrill
+              ? { x: Math.floor(firstGrill.x), y: Math.min(state.gridHeight - 1, Math.floor(firstGrill.y + 2)) }
+              : { x: 6, y: 3 },
+            door
+              ? { x: Math.floor(door.x), y: Math.max(2, Math.floor(door.y - 1)) }
+              : { x: Math.floor(state.gridWidth / 2), y: state.gridHeight - 2 },
+            ...state.tables.map((t) => ({
+              x: Math.floor(t.seatX),
+              y: Math.floor(t.seatY),
+            })),
+          ];
+          const nextPt = pickWalkableSpot(
+            state.pathGrid,
+            [patrolPool[Math.floor(Math.random() * patrolPool.length)]],
+          );
+          cat.task = 'PATROL';
+          cat.targetX = nextPt.x;
+          cat.targetY = nextPt.y;
+          cat.path = buildStaffWaypoints(
+            state.pathGrid,
+            { x: cat.x, y: cat.y },
+            nextPt,
+          );
+          cat.pathIndex = 0;
+          cat.waitTimer = 1.0 + Math.random() * 1.4;
+        }
+      }
+
+      const dog = state.fatDog;
+      if (dog.barkTimer > 0) {
+        dog.barkTimer = Math.max(0, dog.barkTimer - rawDt);
+        if (dog.barkTimer <= 0) {
+          dog.barkText = null;
+        }
+      }
+      if (dog.state === 'LYING') {
+        dog.idleTimer -= rawDt;
+        if (dog.idleTimer <= 0) {
+          const nextSpot = pickWalkableSpot(state.pathGrid);
+          const dogPath = buildStaffWaypoints(
+            state.pathGrid,
+            { x: dog.x, y: dog.y },
+            nextSpot,
+          );
+          dog.targetX = nextSpot.x;
+          dog.targetY = nextSpot.y;
+          dog.path = dogPath;
+          dog.pathIndex = 0;
+          dog.state = 'WALKING';
+        }
+      } else {
+        const waypoint = dog.path[dog.pathIndex];
+        if (waypoint) {
+          const dx = waypoint.x - dog.x;
+          const dy = waypoint.y - dog.y;
+          const dist = Math.hypot(dx, dy);
+          const waddle = rawDt * 1.25;
+          dog.walkPhase += rawDt * 8;
+          if (dist <= waddle) {
+            dog.x = waypoint.x;
+            dog.y = waypoint.y;
+            dog.pathIndex += 1;
+          } else {
+            dog.x += (dx / dist) * waddle;
+            dog.y += (dy / dist) * waddle;
+          }
+        } else {
+          dog.state = 'LYING';
+          dog.idleTimer = 25 + Math.random() * 15;
+        }
       }
     }
 

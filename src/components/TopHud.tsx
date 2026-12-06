@@ -117,7 +117,7 @@ export function TopHud() {
             type="button"
             onClick={() => setQuestOpen(true)}
             aria-label="Nhiệm vụ & Thành tích"
-            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
+            className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
           >
             <Trophy className="h-4 w-4" />
             {unclaimedCount > 0 && (
@@ -168,11 +168,11 @@ export function TopHud() {
         </div>
       </header>
 
-      {/* Desktop (>= 768px) Full Top HUD */}
-      <header className="hidden flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[#3A3129] bg-[#1C1815] px-4 py-2 text-[#F6F1E7] md:flex sm:px-6 sm:py-2.5">
+      {/* Tablet / iPad & Desktop (>= 768px) Full Top HUD */}
+      <header className="hidden flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[#3A3129] bg-[#1C1815] px-3 py-2 text-[#F6F1E7] md:flex lg:gap-x-3 lg:px-5 xl:px-6 xl:py-2.5">
         {/* Left: Brand + Active Branch + Day & Clock */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
-          <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 lg:gap-2.5 min-w-0">
+          <h1 className="hidden font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0 lg:block">
             Cơm Tấm Sài Gòn
           </h1>
 
@@ -275,7 +275,7 @@ export function TopHud() {
 
           <div
             className="flex items-center gap-1.5 cursor-help"
-            title={`Điểm Thẩm Mỹ chi nhánh: ${ambiancePoints}đ · Tỉ lệ Suất Đặc Biệt: ${Math.round(specialComboChance * 100)}% · Hệ số giá: x${activeBranch.priceMultiplier}`}
+            title={`Điểm Thẩm Mỹ chi nhánh: ${ambiancePoints}đ (bao gồm +15đ Chứng nhận quán ngon Cậu Vàng 50kg) · Tỉ lệ Suất Đặc Biệt: ${Math.round(specialComboChance * 100)}% · Hệ số giá: x${activeBranch.priceMultiplier}`}
           >
             <Sparkles className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
             <span className="text-xs text-[#A89B8B]">Thẩm mỹ</span>
@@ -299,11 +299,7 @@ export function TopHud() {
               type="button"
               disabled={isPrep}
               onClick={togglePause}
-              className={`flex min-h-[38px] sm:h-8 items-center gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
-                isPaused
-                  ? 'bg-[#C84B24] text-white'
-                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
-              }`}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
               title="Tạm dừng hoặc tiếp tục (Phím Space)"
             >
               {isPaused ? (

@@ -1,5 +1,6 @@
 import { getRotatedDimensions } from '../data/furniture';
 import { useGameStore } from '../store/useGameStore';
+import { isCoarsePointerDevice } from '../utils/device';
 import {
   BuildHoverState,
   HoverTarget,
@@ -71,23 +72,30 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
     e: PointerEvent,
     isBuildDraggingOrPlacing: boolean,
   ) => {
-    const isTouch = e.pointerType === 'touch';
+    const isTouchLike =
+      e.pointerType === 'touch' ||
+      e.pointerType === 'pen' ||
+      isCoarsePointerDevice();
     return {
       clientX: e.clientX,
-      // Shift Build Mode ghost preview 36px above finger on touchscreens so cell stays visible
-      clientY: isTouch && isBuildDraggingOrPlacing ? e.clientY - 36 : e.clientY,
+      // Shift Build Mode ghost preview 38px above finger on Phone & iPad touchscreens
+      clientY: isTouchLike && isBuildDraggingOrPlacing ? e.clientY - 38 : e.clientY,
     };
   };
 
   const getMobileHitPaddingGrid = (e: PointerEvent): number => {
-    const isTouchOrMobile = e.pointerType === 'touch' || window.innerWidth < 768;
-    if (!isTouchOrMobile) return 0;
+    const isTouchOrTablet =
+      e.pointerType === 'touch' ||
+      e.pointerType === 'pen' ||
+      isCoarsePointerDevice() ||
+      window.innerWidth < 1280;
+    if (!isTouchOrTablet) return 0;
     const state = useGameStore.getState();
     const tile = Math.max(
       16,
       Math.min(logicalWidth / state.gridWidth, logicalHeight / state.gridHeight),
     );
-    return 14 / tile;
+    return 16 / tile;
   };
 
   const getPlacementCell = (gx: number, gy: number) => {
@@ -207,7 +215,11 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
 
       if (isActivePlaceOrMove) {
         const { cx, cy } = getPlacementCell(gx, gy);
-        if (e.pointerType === 'touch') {
+        const isTouchLike =
+          e.pointerType === 'touch' ||
+          e.pointerType === 'pen' ||
+          isCoarsePointerDevice();
+        if (isTouchLike) {
           state.setBuildCursorCell({ gx: cx, gy: cy });
           buildHover = { gx: cx, gy: cy, hoveredItemId: null };
           dragCandidate = {
@@ -261,19 +273,25 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       state.interactGrill(hit.id);
     } else if (hit.kind === 'trash') {
       state.clearAllBurntGrills();
+    } else if (hit.kind === 'dog') {
+      state.petFatDog();
     }
   };
 
   const onPointerUp = (e: PointerEvent) => {
     const state = useGameStore.getState();
     if (state.phase === 'MORNING_PREP' && state.buildMode) {
+      const isTouchLike =
+        e.pointerType === 'touch' ||
+        e.pointerType === 'pen' ||
+        isCoarsePointerDevice();
       if (didDragMove && state.movingFurnitureId) {
         const eff = getEffectiveClientPoint(e, true);
         const { gx, gy } = getGridCoords(eff.clientX, eff.clientY);
         const { cx, cy } = getPlacementCell(gx, gy);
         state.placeOrMoveFurnitureAt(cx, cy);
       } else if (
-        e.pointerType === 'touch' &&
+        isTouchLike &&
         didDragMove &&
         state.placingFurnitureId
       ) {

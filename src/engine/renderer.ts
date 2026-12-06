@@ -10,11 +10,17 @@ import {
 } from '../data/furniture';
 import { DRINK_CATALOG, ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
 import { canPlaceFurnitureAt } from './pathfinding';
-import { STAFF_CATALOG, StaffMemberEntity } from './staffAI';
+import {
+  FatDogEntity,
+  OwnerCatEntity,
+  STAFF_CATALOG,
+  StaffMemberEntity,
+  StaffRole,
+} from './staffAI';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
 
 export interface HoverTarget {
-  kind: 'customer' | 'grill' | 'trash' | 'dirty_table' | null;
+  kind: 'customer' | 'grill' | 'trash' | 'dirty_table' | 'dog' | null;
   id: string | null;
 }
 
@@ -277,6 +283,12 @@ export function hitTestShop(
     }
   }
 
+  // Interactive 50kg Fat Dog mascot ("Cậu Vàng")
+  const dogDist = Math.hypot(gridX - state.fatDog.x, gridY - state.fatDog.y);
+  if (dogDist <= 0.72 + extraHitGrid) {
+    return { kind: 'dog', id: state.fatDog.id };
+  }
+
   return { kind: null, id: null };
 }
 
@@ -368,13 +380,17 @@ export function renderShopCanvas(
     drawBuildSelectionAndWarnings(ctx, tile, state, buildHover);
   }
 
-  // 7. Customers & AI Staff (sorted by Y for clean 2D overlap depth)
+  // 7. Customers, Owner Cat, 50kg Fat Dog & AI Staff (sorted by Y for clean 2D overlap depth)
   type DepthActor =
     | { kind: 'customer'; y: number; entity: CustomerEntity }
-    | { kind: 'staff'; y: number; entity: StaffMemberEntity };
+    | { kind: 'staff'; y: number; entity: StaffMemberEntity }
+    | { kind: 'ownerCat'; y: number; entity: OwnerCatEntity }
+    | { kind: 'fatDog'; y: number; entity: FatDogEntity };
 
   const actors: DepthActor[] = [
     ...state.customers.map((entity) => ({ kind: 'customer' as const, y: entity.y, entity })),
+    { kind: 'ownerCat' as const, y: state.ownerCat.y, entity: state.ownerCat },
+    { kind: 'fatDog' as const, y: state.fatDog.y, entity: state.fatDog },
     ...(state.phase === 'PLAYING' || state.phase === 'PAUSED'
       ? state.staff.map((entity) => ({ kind: 'staff' as const, y: entity.y, entity }))
       : []),
@@ -383,6 +399,16 @@ export function renderShopCanvas(
   for (const actor of actors) {
     if (actor.kind === 'staff') {
       drawStaffMember(ctx, actor.entity, tile, state);
+    } else if (actor.kind === 'ownerCat') {
+      drawOwnerCat(ctx, actor.entity, tile, state);
+    } else if (actor.kind === 'fatDog') {
+      drawFatDogMascot(
+        ctx,
+        actor.entity,
+        tile,
+        state,
+        hover.kind === 'dog',
+      );
     } else {
       const c = actor.entity;
       const isSelected = c.id === state.selectedCustomerId;
@@ -422,6 +448,16 @@ export function renderShopCanvas(
         ctx.lineTo(Math.cos(a) * rOuter, Math.sin(a) * rOuter);
         ctx.lineTo(Math.cos(a + Math.PI / 5) * rInner, Math.sin(a + Math.PI / 5) * rInner);
       }
+      ctx.closePath();
+      ctx.fill();
+    } else if (p.kind === 'heart') {
+      ctx.fillStyle = p.color;
+      ctx.translate(px, py);
+      const s = p.size * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.35);
+      ctx.bezierCurveTo(-s * 1.1, -s * 0.45, -s * 0.55, -s * 1.25, 0, -s * 0.4);
+      ctx.bezierCurveTo(s * 0.55, -s * 1.25, s * 1.1, -s * 0.45, 0, s * 0.35);
       ctx.closePath();
       ctx.fill();
     } else {
@@ -1700,15 +1736,82 @@ function drawTableItem(
     ctx.stroke();
   }
 
-  const condX = tx + tw - tile * 0.24;
-  const condY = ty + tile * 0.24;
-  ctx.fillStyle = '#B91C1C';
-  ctx.beginPath();
-  ctx.arc(condX, condY, tile * 0.085, 0, Math.PI * 2);
+  // Authentic Vietnamese eatery side tray along right/top edge (never covers dishes)
+  const caddyX = tx + tw - tile * 0.44;
+  const caddyY = ty + tile * 0.14;
+
+  // 1) Hộp khăn giấy nhựa (Teal/Cream rounded box with white tissue peeking out)
+  drawRoundedRect(ctx, caddyX, caddyY, tile * 0.34, tile * 0.22, 3);
+  ctx.fillStyle = isVintage ? '#FEF3C7' : '#0D9488';
   ctx.fill();
-  ctx.fillStyle = '#F59E0B';
+  ctx.strokeStyle = isVintage ? '#B45309' : '#115E59';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
-  ctx.arc(condX - tile * 0.18, condY + tile * 0.02, tile * 0.065, 0, Math.PI * 2);
+  ctx.ellipse(
+    caddyX + tile * 0.17,
+    caddyY + tile * 0.09,
+    tile * 0.1,
+    tile * 0.06,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  // 2) Ống đựng đũa gỗ & muỗng nĩa inox dựng đứng
+  const cupX = caddyX + tile * 0.04;
+  const cupY = caddyY + tile * 0.28;
+  ctx.fillStyle = '#0284C7';
+  drawRoundedRect(ctx, cupX, cupY, tile * 0.14, tile * 0.2, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#075985';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  // Chopstick tops (#D97706) + metallic spoon/fork heads (#E2E8F0)
+  ctx.strokeStyle = '#92400E';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cupX + tile * 0.04, cupY + tile * 0.02);
+  ctx.lineTo(cupX + tile * 0.02, cupY - tile * 0.07);
+  ctx.moveTo(cupX + tile * 0.07, cupY + tile * 0.02);
+  ctx.lineTo(cupX + tile * 0.06, cupY - tile * 0.07);
+  ctx.stroke();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.beginPath();
+  ctx.arc(cupX + tile * 0.11, cupY - tile * 0.04, tile * 0.032, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3) Chai nước mắm tỏi ớt (clear glass bottle with amber sauce & red chili flecks)
+  const mắmX = caddyX + tile * 0.25;
+  const mắmY = caddyY + tile * 0.34;
+  ctx.fillStyle = '#E0F2FE';
+  ctx.beginPath();
+  ctx.arc(mắmX, mắmY, tile * 0.072, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#9A3412';
+  ctx.beginPath();
+  ctx.arc(mắmX, mắmY + tile * 0.01, tile * 0.052, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#EF4444';
+  ctx.fillRect(mắmX - 1.5, mắmY - 1, 2, 2);
+  ctx.fillRect(mắmX + 1.5, mắmY + 1, 2, 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(mắmX, mắmY - tile * 0.02, tile * 0.022, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4) Chai tương ớt nhựa đỏ chóp nhọn
+  const chiliX = caddyX + tile * 0.25;
+  const chiliY = caddyY + tile * 0.52;
+  ctx.fillStyle = '#DC2626';
+  ctx.beginPath();
+  ctx.arc(chiliX, chiliY, tile * 0.068, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FCA5A5';
+  ctx.beginPath();
+  ctx.arc(chiliX, chiliY, tile * 0.024, 0, Math.PI * 2);
   ctx.fill();
 
   if (state.upgrades.includes('iced_tea_fan')) {
@@ -1729,22 +1832,74 @@ function drawTableItem(
   ctx.fillText(isVintage ? `${table.label} ★` : table.label, tx + 7, ty + th - 5);
 
   if (seatedCust && seatedCust.status === 'eating' && seatedCust.servedItems) {
+    const px = table.plateX * tile - tile * 0.08;
+    const py = ty + th * 0.56;
     drawServedPlateOnTable(
       ctx,
-      table.plateX * tile,
-      ty + th * 0.56,
-      tile * 0.34,
+      px,
+      py,
+      tile * 0.32,
       seatedCust.servedItems,
     );
+
+    // Chén canh nhỏ bên cạnh dĩa cơm
+    const soupX = px - tile * 0.38;
+    const soupY = py - tile * 0.26;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.arc(soupX, soupY, tile * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#65A30D';
+    ctx.beginPath();
+    ctx.arc(soupX, soupY, tile * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Chén nước mắm chấm nhỏ màu cánh gián
+    const dipX = px - tile * 0.38;
+    const dipY = py + tile * 0.14;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(dipX, dipY, tile * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#C2410C';
+    ctx.beginPath();
+    ctx.arc(dipX, dipY, tile * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#EF4444';
+    ctx.fillRect(dipX - 1, dipY - 1, 2, 2);
+
+    // Chai/ly nước ngọt khách đang uống
+    if (seatedCust.servedDrink) {
+      const drinkDef = DRINK_CATALOG[seatedCust.servedDrink];
+      const dcx = px + tile * 0.34;
+      const dcy = py + tile * 0.16;
+      drawRoundedRect(ctx, dcx - tile * 0.06, dcy - tile * 0.1, tile * 0.12, tile * 0.2, 3);
+      ctx.fillStyle = drinkDef.swatch;
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
   } else if (table.hasDirtyDishes && !seatedCust) {
-    const px = table.plateX * tile;
+    const px = table.plateX * tile - tile * 0.06;
     const py = ty + th * 0.54;
     const pr = tile * 0.25;
 
-    // Stacked dirty plates + smudges + leftover rice crumbs
+    // Stacked dirty plates
     ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
     ctx.beginPath();
-    ctx.arc(px + 1.5, py + 2, pr, 0, Math.PI * 2);
+    ctx.arc(px + 2, py + 2.5, pr, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#D6D3D1';
+    ctx.beginPath();
+    ctx.arc(px + 3, py - 2, pr * 0.92, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#E7E5E4';
@@ -1755,21 +1910,21 @@ function drawTableItem(
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Sauce stain & crumbs
+    // Sauce stain & leftover pork bone ("xương sườn thừa")
     ctx.fillStyle = '#D97706';
     ctx.globalAlpha = 0.55;
     ctx.beginPath();
-    ctx.arc(px - pr * 0.22, py + pr * 0.12, pr * 0.36, 0, Math.PI * 2);
+    ctx.arc(px - pr * 0.2, py + pr * 0.1, pr * 0.36, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    ctx.fillStyle = '#FAFAF9';
+    ctx.strokeStyle = '#F5EFE6';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(px + pr * 0.25, py - pr * 0.15, pr * 0.11, 0, Math.PI * 2);
-    ctx.arc(px - pr * 0.05, py - pr * 0.25, pr * 0.09, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(px + pr * 0.15, py - pr * 0.08, pr * 0.28, 0.3, 2.2);
+    ctx.stroke();
 
-    // Crooked chopsticks across plate
+    // Crooked chopsticks & spoon across plate
     ctx.strokeStyle = '#78350F';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1778,6 +1933,20 @@ function drawTableItem(
     ctx.moveTo(px - pr * 0.7, py + pr * 0.5);
     ctx.lineTo(px + pr * 0.95, py - pr * 0.25);
     ctx.stroke();
+
+    // Crumpled paper napkins beside dirty plate ("vài cục khăn giấy vo tròn")
+    ctx.fillStyle = '#FAFAF9';
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    for (const [ox, oy, nr] of [
+      [-pr * 1.15, pr * 0.45, tile * 0.065],
+      [-pr * 0.9, -pr * 0.72, tile * 0.052],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(px + ox, py + oy, nr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Floating "DỌN BÀN!" badge above dirty table
     const bobY = Math.sin(state.ambientTime * 5.2) * 2.5;
@@ -2240,115 +2409,560 @@ function drawServedPlateOnTable(
   }
 }
 
-function drawStaffMember(
+/**
+ * Shared Cats & Soup warm hand-drawn Cat renderer for both Mèo Chủ Quán and Hired Staff Cats.
+ */
+function drawCatCharacter(
   ctx: CanvasRenderingContext2D,
-  s: StaffMemberEntity,
-  tile: number,
-  _state: GameStoreState,
+  params: {
+    x: number;
+    y: number;
+    tile: number;
+    ambientTime: number;
+    walkPhase: number;
+    isWalking: boolean;
+    variant: 'owner' | StaffRole;
+    label: string;
+    labelColor?: string;
+    isCleaning?: boolean;
+    isGrilling?: boolean;
+    carryingItems?: MenuItemId[] | null;
+    carryingDrink?: string | null;
+    workProgress?: number;
+  },
 ) {
-  const isWalking = s.pathIndex < s.path.length;
-  const bob = isWalking ? Math.sin(s.walkPhase) * 2.2 : 0;
-  const cx = s.x * tile;
-  const cy = s.y * tile + bob;
-  const r = tile * 0.27;
-  const def = STAFF_CATALOG[s.role];
+  const {
+    x,
+    y,
+    tile,
+    ambientTime,
+    walkPhase,
+    isWalking,
+    variant,
+    label,
+    labelColor = '#1C1815',
+    isCleaning = false,
+    isGrilling = false,
+    carryingItems = null,
+    carryingDrink = null,
+    workProgress = 0,
+  } = params;
+
+  const bounce = isWalking ? Math.abs(Math.sin(walkPhase)) * tile * 0.08 : Math.sin(ambientTime * 3) * 0.6;
+  const cx = x * tile;
+  const cy = y * tile - bounce;
+  const r = tile * 0.28;
+
+  // Color palette by cat breed/role
+  const bodyColor =
+    variant === 'owner'
+      ? '#F59E0B'
+      : variant === 'assistant_chef'
+        ? '#FFFDF7'
+        : variant === 'waiter'
+          ? '#1F2937'
+          : '#FEF3C7';
+  const earInner = '#FBCFE8';
 
   // Ground shadow
-  ctx.fillStyle = 'rgba(28, 22, 16, 0.22)';
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.ellipse(x * tile, y * tile + r * 0.85, r * 0.92, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Apron/Uniform shoulders
-  ctx.fillStyle = def.shirtColor;
+  // Swishing curved cat tail
+  const tailSwing = Math.sin(ambientTime * (isWalking ? 9 : 4.2) + walkPhase) * 0.35;
+  ctx.save();
+  ctx.translate(cx - r * 0.72, cy + r * 0.48);
+  ctx.rotate(tailSwing);
+  ctx.strokeStyle = variant === 'janitor' ? '#78350F' : bodyColor;
+  ctx.lineWidth = Math.max(3.5, r * 0.32);
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.2, r * 1.0, r * 0.68, 0, 0, Math.PI * 2);
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(-r * 0.65, -r * 0.3, -r * 0.5, -r * 0.85);
+  ctx.stroke();
+  ctx.restore();
+
+  // Pear-shaped chubby body
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.32, r * 0.84, r * 0.72, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#231C16';
+  ctx.strokeStyle = '#29221C';
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Head
-  ctx.fillStyle = '#F4CCA8';
-  ctx.beginPath();
-  ctx.arc(cx, cy - r * 0.26, r * 0.64, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#6B4E3B';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-
-  // Role hat / toque
-  ctx.fillStyle = def.hatColor;
-  if (s.role === 'assistant_chef') {
-    drawRoundedRect(ctx, cx - r * 0.45, cy - r * 1.08, r * 0.9, r * 0.52, 4);
-    ctx.fill();
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  } else {
+  // Breed-specific torso details & uniforms
+  if (variant === 'owner') {
+    // Cream tummy + crimson neck scarf
+    ctx.fillStyle = '#FFFBEB';
     ctx.beginPath();
-    ctx.arc(cx, cy - r * 0.42, r * 0.62, Math.PI, Math.PI * 2);
+    ctx.ellipse(cx, cy + r * 0.42, r * 0.48, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    drawRoundedRect(ctx, cx - r * 0.56, cy - r * 0.04, r * 1.12, r * 0.24, 3);
+    ctx.fill();
+  } else if (variant === 'assistant_chef') {
+    // Calico spot + charcoal brown chef apron
+    ctx.fillStyle = '#EA580C';
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.42, cy + r * 0.3, r * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#57534E';
+    drawRoundedRect(ctx, cx - r * 0.58, cy + r * 0.04, r * 1.16, r * 0.75, 4);
+    ctx.fill();
+  } else if (variant === 'waiter') {
+    // Tuxedo crisp white shirt bib + red bow tie
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.38, r * 0.42, r * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + r * 0.05);
+    ctx.lineTo(cx - r * 0.24, cy - r * 0.05);
+    ctx.lineTo(cx - r * 0.24, cy + r * 0.15);
+    ctx.closePath();
+    ctx.moveTo(cx, cy + r * 0.05);
+    ctx.lineTo(cx + r * 0.24, cy - r * 0.05);
+    ctx.lineTo(cx + r * 0.24, cy + r * 0.15);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Janitor Siamese: dark brown paws + Southern Khăn Rằn Nam Bộ checkered neck bandana
+    ctx.fillStyle = '#78350F';
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.46, cy + r * 0.78, r * 0.18, 0, Math.PI * 2);
+    ctx.arc(cx + r * 0.46, cy + r * 0.78, r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    drawRoundedRect(ctx, cx - r * 0.56, cy - r * 0.04, r * 1.12, r * 0.24, 3);
+    ctx.fillStyle = '#1E1B18';
+    ctx.fill();
+    ctx.fillStyle = '#F8FAFC';
+    for (let k = -2; k <= 2; k += 2) {
+      ctx.fillRect(cx + k * r * 0.16 - 1.5, cy, r * 0.14, r * 0.15);
+    }
+  }
+
+  // Oversized cute Cats & Soup head
+  const headY = cy - r * 0.42;
+  const headRx = r * 0.88;
+  const headRy = r * 0.76;
+
+  // Triangular cat ears
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = variant === 'janitor' ? '#78350F' : bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(cx + side * r * 0.34, headY - headRy * 0.65);
+    ctx.lineTo(cx + side * r * 0.86, headY - headRy * 1.18);
+    ctx.lineTo(cx + side * r * 0.82, headY - headRy * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#29221C';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = earInner;
+    ctx.beginPath();
+    ctx.moveTo(cx + side * r * 0.48, headY - headRy * 0.65);
+    ctx.lineTo(cx + side * r * 0.76, headY - headRy * 0.98);
+    ctx.lineTo(cx + side * r * 0.74, headY - headRy * 0.35);
+    ctx.closePath();
     ctx.fill();
   }
 
-  // Carried Cơm Tấm plate + optional cold drink or cleaning cloth
-  if (s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' && s.carryingItems) {
+  // Head circle
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.ellipse(cx, headY, headRx, headRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#29221C';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Head markings
+  if (variant === 'owner') {
+    // Tabby forehead stripes
+    ctx.strokeStyle = '#C2410C';
+    ctx.lineWidth = 1.6;
+    for (const ox of [-r * 0.2, 0, r * 0.2]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox, headY - headRy * 0.72);
+      ctx.lineTo(cx + ox, headY - headRy * 0.35);
+      ctx.stroke();
+    }
+  } else if (variant === 'assistant_chef') {
+    ctx.fillStyle = '#451A03';
+    ctx.beginPath();
+    ctx.arc(cx + r * 0.45, headY - r * 0.26, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (variant === 'waiter') {
+    // White tuxedo muzzle mask
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(cx, headY + r * 0.22, r * 0.48, r * 0.32, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Siamese chocolate mask center
+    ctx.fillStyle = '#92400E';
+    ctx.beginPath();
+    ctx.ellipse(cx, headY + r * 0.08, r * 0.46, r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Periodic natural eye blink
+  const blinkPhase = (ambientTime + (variant === 'owner' ? 0.5 : 1.7)) % 3.4;
+  const isBlinking = blinkPhase > 3.24;
+  const eyeY = headY - r * 0.02;
+  const eyeXOff = r * 0.34;
+  ctx.strokeStyle = variant === 'waiter' ? '#FFFFFF' : '#1C1917';
+  ctx.fillStyle = '#111827';
+  if (isBlinking) {
+    ctx.lineWidth = 1.8;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * eyeXOff - r * 0.12, eyeY);
+      ctx.lineTo(cx + side * eyeXOff + r * 0.12, eyeY);
+      ctx.stroke();
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx + side * eyeXOff, eyeY, r * 0.125, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx + side * eyeXOff - r * 0.04, eyeY - r * 0.04, r * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#111827';
+    }
+  }
+
+  // Pastel pink cheeks
+  ctx.fillStyle = 'rgba(244, 114, 182, 0.52)';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(cx + side * r * 0.52, headY + r * 0.18, r * 0.16, r * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Tiny pink nose & cute 'w' cat mouth
+  const noseY = headY + r * 0.16;
+  ctx.fillStyle = '#FB7185';
+  ctx.beginPath();
+  ctx.arc(cx, noseY, r * 0.065, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = variant === 'janitor' ? '#FEF3C7' : '#29221C';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.09, noseY + r * 0.09, r * 0.09, 0.1, Math.PI - 0.1);
+  ctx.arc(cx + r * 0.09, noseY + r * 0.09, r * 0.09, 0.1, Math.PI - 0.1);
+  ctx.stroke();
+
+  // Whiskers
+  ctx.strokeStyle = variant === 'waiter' ? '#CBD5E1' : '#78716C';
+  ctx.lineWidth = 1;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + side * r * 0.56, headY + r * 0.12);
+    ctx.lineTo(cx + side * r * 0.96, headY + r * 0.05);
+    ctx.moveTo(cx + side * r * 0.56, headY + r * 0.24);
+    ctx.lineTo(cx + side * r * 0.96, headY + r * 0.28);
+    ctx.stroke();
+  }
+
+  // Headwear (Chef Toque for Owner, Headband for Assistant Chef)
+  if (variant === 'owner') {
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRect(ctx, cx - r * 0.42, headY - headRy * 1.48, r * 0.84, r * 0.62, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  } else if (variant === 'assistant_chef') {
+    drawRoundedRect(ctx, cx - r * 0.72, headY - headRy * 0.75, r * 1.44, r * 0.22, 3);
+    ctx.fillStyle = '#EA580C';
+    ctx.fill();
+  }
+
+  // Carried plate / drink / grilling tongs / cleaning broom
+  if (carryingItems) {
     drawServedPlateOnTable(
       ctx,
-      cx + r * 0.85,
-      cy + r * 0.1,
-      r * 0.65,
-      s.carryingItems,
+      cx + r * 0.88,
+      cy + r * 0.12,
+      r * 0.66,
+      carryingItems,
     );
-    if (s.carryingDrink) {
-      drawRoundedRect(ctx, cx - r * 1.15, cy - r * 0.05, r * 0.42, r * 0.62, 3);
+    if (carryingDrink) {
+      drawRoundedRect(ctx, cx - r * 1.12, cy - r * 0.04, r * 0.4, r * 0.58, 3);
       ctx.fillStyle = '#0EA5E9';
       ctx.fill();
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
-  } else if (s.fsmState === 'CLEAN_TABLE') {
-    drawRoundedRect(ctx, cx + r * 0.6, cy - r * 0.1, r * 0.65, r * 0.45, 3);
+  } else if (isCleaning) {
+    drawRoundedRect(ctx, cx + r * 0.6, cy - r * 0.08, r * 0.62, r * 0.42, 3);
     ctx.fillStyle = '#38BDF8';
     ctx.fill();
     ctx.strokeStyle = '#0284C7';
     ctx.lineWidth = 1.2;
     ctx.stroke();
+  } else if (isGrilling || variant === 'assistant_chef') {
+    const wave = isGrilling ? Math.sin(ambientTime * 14) * 0.45 : 0;
+    ctx.save();
+    ctx.translate(cx + r * 0.78, cy + r * 0.18);
+    ctx.rotate(wave);
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(r * 0.45, -r * 0.42);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  // Overhead emoji badge (🍳 / 🍽️ / 🧹)
-  ctx.font = `${Math.round(Math.max(11, tile * 0.24))}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(def.emoji, cx, cy - r * 1.15);
-
-  // Action progress bar when moving/performing task
-  if (s.workProgress > 0 && s.workProgress < 1) {
+  // Action progress bar
+  if (workProgress > 0 && workProgress < 1) {
     const barW = tile * 0.72;
     const barH = Math.max(4, tile * 0.075);
-    const barX = cx - barW / 2;
-    const barY = cy + r * 0.78;
+    const barX = x * tile - barW / 2;
+    const barY = cy + r * 0.86;
     ctx.fillStyle = 'rgba(28, 22, 16, 0.7)';
     drawRoundedRect(ctx, barX, barY, barW, barH, 2);
     ctx.fill();
-    ctx.fillStyle = s.fsmState === 'CLEAN_TABLE' ? '#38BDF8' : '#34D399';
-    drawRoundedRect(ctx, barX, barY, Math.max(2, barW * s.workProgress), barH, 2);
+    ctx.fillStyle = isCleaning ? '#38BDF8' : '#34D399';
+    drawRoundedRect(ctx, barX, barY, Math.max(2, barW * workProgress), barH, 2);
     ctx.fill();
   }
 
-  // Crisp role tag below
-  ctx.fillStyle = s.fsmState === 'CLEAN_TABLE' ? '#0369A1' : '#1C1815';
+  // Name / Role caption below cat
+  ctx.fillStyle = labelColor;
   ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(
-    s.fsmState === 'CLEAN_TABLE'
-      ? `${def.name} · Dọn bàn`
-      : `${def.name} Lv${s.level}`,
-    cx,
-    cy + r * 1.0,
-  );
+  ctx.fillText(label, x * tile, cy + r * 1.04);
+}
+
+function drawOwnerCat(
+  ctx: CanvasRenderingContext2D,
+  cat: OwnerCatEntity,
+  tile: number,
+  state: GameStoreState,
+) {
+  const isWalking = cat.pathIndex < cat.path.length;
+  drawCatCharacter(ctx, {
+    x: cat.x,
+    y: cat.y,
+    tile,
+    ambientTime: state.ambientTime,
+    walkPhase: cat.walkPhase,
+    isWalking,
+    variant: 'owner',
+    label:
+      cat.task === 'CLEAN_TABLE'
+        ? 'Mèo Chủ · Dọn'
+        : cat.task === 'DELIVER_ORDER'
+          ? 'Mèo Chủ · Giao'
+          : cat.task === 'TEND_GRILL'
+            ? 'Mèo Chủ · Nướng'
+            : 'Mèo Chủ Quán',
+    labelColor: '#B45309',
+    isCleaning: cat.task === 'CLEAN_TABLE' && cat.actionAnimTimer > 0,
+    isGrilling: cat.task === 'TEND_GRILL' && cat.actionAnimTimer > 0,
+    carryingItems: cat.task === 'DELIVER_ORDER' ? cat.carryingItems : null,
+    carryingDrink: cat.task === 'DELIVER_ORDER' ? cat.carryingDrink : null,
+  });
+}
+
+function drawStaffMember(
+  ctx: CanvasRenderingContext2D,
+  s: StaffMemberEntity,
+  tile: number,
+  state: GameStoreState,
+) {
+  const isWalking = s.pathIndex < s.path.length;
+  const def = STAFF_CATALOG[s.role];
+  drawCatCharacter(ctx, {
+    x: s.x,
+    y: s.y,
+    tile,
+    ambientTime: state.ambientTime,
+    walkPhase: s.walkPhase,
+    isWalking,
+    variant: s.role,
+    label:
+      s.fsmState === 'CLEAN_TABLE'
+        ? `${def.roleBadge} · Dọn bàn`
+        : `${def.roleBadge} Lv${s.level}`,
+    labelColor: s.fsmState === 'CLEAN_TABLE' ? '#0369A1' : '#1C1815',
+    isCleaning: s.fsmState === 'CLEAN_TABLE',
+    isGrilling: s.role === 'assistant_chef',
+    carryingItems: s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' ? s.carryingItems : null,
+    carryingDrink: s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' ? s.carryingDrink : null,
+    workProgress: s.workProgress,
+  });
+}
+
+function drawFatDogMascot(
+  ctx: CanvasRenderingContext2D,
+  dog: FatDogEntity,
+  tile: number,
+  state: GameStoreState,
+  isHovered: boolean,
+) {
+  const isWalking = dog.state === 'WALKING';
+  const breath = Math.sin(state.ambientTime * 2.4);
+  const waddleY = isWalking ? Math.abs(Math.sin(dog.walkPhase)) * tile * 0.05 : 0;
+  const waddleTilt = isWalking ? Math.sin(dog.walkPhase) * 0.06 : 0;
+
+  const cx = dog.x * tile;
+  const cy = dog.y * tile - waddleY;
+  const rx = tile * 0.46;
+  const ry = tile * (isWalking ? 0.34 : 0.36 + breath * 0.025);
+
+  if (isHovered) {
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + tile * 0.05, rx * 1.18, ry * 1.24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(waddleTilt);
+
+  // Plush loaf floor shadow
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, ry * 0.72, rx * 1.05, ry * 0.52, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Slow wagging chubby tail
+  const wag = Math.sin(state.ambientTime * (isWalking ? 8 : 3.2)) * 0.45;
+  ctx.save();
+  ctx.translate(-rx * 0.85, ry * 0.08);
+  ctx.rotate(wag);
+  ctx.strokeStyle = '#D99B38';
+  ctx.lineWidth = Math.max(4, tile * 0.11);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(-tile * 0.2, -tile * 0.14, -tile * 0.12, -tile * 0.26);
+  ctx.stroke();
+  ctx.restore();
+
+  // Giant bread-loaf golden-cream body (50kg chonky boy!)
+  const furGrad = ctx.createRadialGradient(-rx * 0.15, -ry * 0.2, 2, 0, 0, rx * 1.1);
+  furGrad.addColorStop(0, '#FDE68A');
+  furGrad.addColorStop(0.55, '#F5C451');
+  furGrad.addColorStop(1, '#D99B38');
+  ctx.fillStyle = furGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Cream belly & stubby little tucked legs
+  ctx.fillStyle = '#FFFBEB';
+  ctx.beginPath();
+  ctx.ellipse(rx * 0.12, ry * 0.42, rx * 0.55, ry * 0.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const legStep = isWalking ? Math.sin(dog.walkPhase) * tile * 0.05 : 0;
+  for (const [lx, ly, off] of [
+    [-rx * 0.56, ry * 0.62, legStep],
+    [rx * 0.54, ry * 0.62, -legStep],
+  ]) {
+    ctx.fillStyle = '#FFFBEB';
+    ctx.beginPath();
+    ctx.ellipse(lx, ly + off, tile * 0.09, tile * 0.06, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#92400E';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // Round chubby dog head slightly to right
+  const hx = rx * 0.52;
+  const hy = -ry * 0.15;
+  const hr = tile * 0.25;
+
+  // Cute floppy dog ears
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#B45309';
+    ctx.beginPath();
+    ctx.ellipse(hx + side * hr * 0.72, hy - hr * 0.1, hr * 0.34, hr * 0.5, side * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#FCD34D';
+  ctx.beginPath();
+  ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Happy squinted crescent eyes
+  ctx.strokeStyle = '#29221C';
+  ctx.lineWidth = 1.8;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(hx + side * hr * 0.36, hy - hr * 0.12, hr * 0.16, Math.PI + 0.35, -0.35);
+    ctx.stroke();
+  }
+
+  // Nose + big happy smile + pink lolling tongue
+  ctx.fillStyle = '#1C1917';
+  ctx.beginPath();
+  ctx.ellipse(hx + hr * 0.05, hy + hr * 0.2, hr * 0.16, hr * 0.11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#FB7185';
+  ctx.beginPath();
+  ctx.ellipse(hx + hr * 0.08, hy + hr * 0.54, hr * 0.14, hr * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#BE123C';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Mascot caption below
+  ctx.fillStyle = '#78350F';
+  ctx.font = `700 ${Math.round(Math.max(9, tile * 0.135))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('Cậu Vàng 50kg', cx, cy + ry * 0.92);
+
+  // Witty speech bubble when petted!
+  if (dog.barkTimer > 0 && dog.barkText) {
+    ctx.font = `700 ${Math.round(Math.max(10, tile * 0.16))}px "Plus Jakarta Sans", sans-serif`;
+    const textW = ctx.measureText(dog.barkText).width;
+    const bw = Math.max(tile * 2.2, textW + 18);
+    const bh = Math.max(22, tile * 0.42);
+    const bx = cx - bw / 2;
+    const by = cy - ry - bh - 8;
+    drawRoundedRect(ctx, bx, by, bw, bh, 8);
+    ctx.fillStyle = '#FFFBEB';
+    ctx.fill();
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#78350F';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dog.barkText, cx, by + bh / 2);
+  }
 }
 
 function drawCustomer(

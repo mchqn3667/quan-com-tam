@@ -9,6 +9,7 @@ import {
 } from '../engine/staffAI';
 import { useGameStore } from '../store/useGameStore';
 import { BottomSheetModal } from './BottomSheetModal';
+import { CatAvatarSvg } from './CatAvatarSvg';
 
 interface StaffModalProps {
   onClose: () => void;
@@ -76,7 +77,7 @@ export function StaffModal({ onClose }: StaffModalProps) {
           {/* Hire 3 Roles */}
           <div className="space-y-3 md:col-span-6">
             <h3 className="text-sm font-bold text-[#231C16]">
-              Tuyển dụng 3 vị trí chuyên môn
+              Tuyển dụng 3 vị trí Mèo chuyên môn
             </h3>
             {STAFF_ROLES_LIST.map((def) => (
               <div
@@ -84,22 +85,20 @@ export function StaffModal({ onClose }: StaffModalProps) {
                 className="rounded-xl border border-[#D6CCB9] bg-white p-3.5"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-3 w-3 rounded-full"
-                        style={{ backgroundColor: def.shirtColor }}
-                        aria-hidden="true"
-                      />
-                      <span className="text-sm font-bold text-[#231C16]">
-                        {def.emoji} {def.name}
-                      </span>
-                      <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 text-[10px] font-bold text-[#574C40]">
-                        {def.roleBadge}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-xs font-semibold text-[#1F5E55]">
-                      {def.shortEffect}
+                  <div className="flex items-center gap-2.5">
+                    <CatAvatarSvg variant={def.role} size={40} />
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-[#231C16]">
+                          {def.emoji} {def.name}
+                        </span>
+                        <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 text-[10px] font-bold text-[#574C40]">
+                          {def.roleBadge}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs font-semibold text-[#1F5E55]">
+                        {def.shortEffect}
+                      </div>
                     </div>
                   </div>
 
@@ -107,7 +106,7 @@ export function StaffModal({ onClose }: StaffModalProps) {
                     type="button"
                     onClick={() => hireStaff(def.role)}
                     disabled={atLimit}
-                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#1F5E55] px-3 text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg bg-[#1F5E55] px-3 text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
                   >
                     <UserPlus className="h-3.5 w-3.5" />
                     <span>Tuyển ({formatVND(def.dailySalary)}/ngày)</span>
@@ -131,9 +130,27 @@ export function StaffModal({ onClose }: StaffModalProps) {
               </span>
             </div>
 
+            {/* Always-active Owner Cat Card */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] p-3">
+              <div className="flex items-center gap-2.5">
+                <CatAvatarSvg variant="owner" size={40} />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-[#92400E]">Mèo Chủ Quán</span>
+                    <span className="rounded bg-[#D97706] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      Mặc định · 0đ
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#78350F]">
+                    Luôn trực tiếp phụ bếp, bưng món & tuần tra quán tự động
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {staff.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#C7BEB0] bg-[#EFE9DC]/60 px-4 py-8 text-center text-xs text-[#65594C]">
-                Chưa tuyển nhân viên nào. Bạn có thể tuyển Nhân viên Nấu nướng 🍳, Phục vụ 🍽️ hoặc Dọn dẹp 🧹 để tự động hóa quán khi đông khách!
+              <div className="rounded-xl border border-dashed border-[#C7BEB0] bg-[#EFE9DC]/60 px-4 py-6 text-center text-xs text-[#65594C]">
+                Chưa tuyển thêm nhân viên mèo nào. Bạn có thể tuyển Mèo Nấu nướng 🍳, Phục vụ 🍽️ hoặc Dọn dẹp 🧹 để tự động hóa quán!
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -145,17 +162,20 @@ export function StaffModal({ onClose }: StaffModalProps) {
                       key={member.id}
                       className="flex items-center justify-between gap-3 rounded-xl border border-[#D6CCB9] bg-white p-3.5"
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-[#231C16]">
-                            {def.emoji} {member.name}
-                          </span>
-                          <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-[#92400E]">
-                            Cấp {member.level}/5
-                          </span>
-                        </div>
-                        <div className="mt-0.5 font-mono-num text-xs text-[#65594C]">
-                          {def.roleBadge} · Lương cuối ngày: {formatVND(member.dailySalary)}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CatAvatarSvg variant={member.role} size={38} />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-bold text-[#231C16]">
+                              {def.emoji} {member.name}
+                            </span>
+                            <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-[#92400E] shrink-0">
+                              Cấp {member.level}/5
+                            </span>
+                          </div>
+                          <div className="mt-0.5 font-mono-num text-xs text-[#65594C]">
+                            {def.roleBadge} · Lương: {formatVND(member.dailySalary)}/ngày
+                          </div>
                         </div>
                       </div>
 
@@ -165,7 +185,7 @@ export function StaffModal({ onClose }: StaffModalProps) {
                             type="button"
                             onClick={() => upgradeStaff(member.id)}
                             disabled={cash < upgradeCost}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
                             title="Nâng cấp tốc độ làm việc"
                           >
                             <ArrowUpCircle className="h-3.5 w-3.5" />
@@ -180,11 +200,11 @@ export function StaffModal({ onClose }: StaffModalProps) {
                         <button
                           type="button"
                           onClick={() => fireStaff(member.id)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2]"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2]"
                           title={`Sa thải ${member.name}`}
                           aria-label={`Sa thải ${member.name}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                     </div>

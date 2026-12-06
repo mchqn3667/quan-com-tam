@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Flame, Trash2 } from 'lucide-react';
 import { ECONOMY_CONFIG, formatVND } from '../data/menu';
 import { getWarmingTrayCapacity, useGameStore } from '../store/useGameStore';
+import { useIsCoarsePointer } from '../utils/device';
 
 /**
  * Charcoal Grill Control Panel.
@@ -9,6 +10,7 @@ import { getWarmingTrayCapacity, useGameStore } from '../store/useGameStore';
  * so grill progress bars animate smoothly without triggering 60fps React re-renders.
  */
 export function GrillPanel() {
+  const isCoarsePointer = useIsCoarsePointer();
   const grills = useGameStore((s) => s.grills);
   const warmingTrayCount = useGameStore((s) => s.warmingTrayCount);
   const upgrades = useGameStore((s) => s.upgrades);
@@ -60,7 +62,7 @@ export function GrillPanel() {
     <section
       data-tutorial-target="grill-panel"
       aria-label="Khu bếp than nướng sườn"
-      className="border-b border-[#D6CCB9] bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] sm:px-4 sm:py-3.5"
+      className="border-b border-[#D6CCB9] bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] md:border-b-0 lg:border-b lg:px-3.5 lg:py-2 xl:px-4 xl:py-3"
     >
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <div className="flex items-center gap-1.5">
@@ -96,8 +98,8 @@ export function GrillPanel() {
         </div>
       </div>
 
-      {/* Mobile One-Thumb Quick Grill Actions */}
-      <div className="mb-2.5 grid grid-cols-2 gap-2 md:hidden">
+      {/* Touch / Mobile One-Tap Quick Grill Actions (also shown on iPad touchscreens) */}
+      <div className={`mb-2.5 grid grid-cols-2 gap-2 ${isCoarsePointer ? '' : 'md:hidden'}`}>
         <button
           type="button"
           onClick={fillAllEmptyGrills}

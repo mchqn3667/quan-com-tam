@@ -172,7 +172,7 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                           type="button"
                           onClick={upgradeShopSize}
                           disabled={!canAfford}
-                          className="h-9 rounded-lg bg-[#C84B24] px-3.5 font-mono-num text-xs font-bold text-white transition-colors hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
+                          className="min-h-[44px] rounded-lg bg-[#C84B24] px-3.5 font-mono-num text-xs font-bold text-white transition-colors hover:bg-[#A63A19] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C] whitespace-nowrap"
                         >
                           Mở rộng · {formatVND(tier.upgradeCost)}
                         </button>
@@ -213,7 +213,7 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                     type="button"
                     onClick={upgradeGrillCapacity}
                     disabled={cash < nextGrill.cost}
-                    className="h-9 shrink-0 rounded-lg bg-[#1F5E55] px-3 font-mono-num text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
+                    className="min-h-[44px] shrink-0 rounded-lg bg-[#1F5E55] px-3 font-mono-num text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
                   >
                     {formatVND(nextGrill.cost)}
                   </button>
@@ -241,7 +241,7 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                     type="button"
                     onClick={upgradeWarmingTrayCapacity}
                     disabled={cash < nextTray.cost}
-                    className="h-9 shrink-0 rounded-lg bg-[#1F5E55] px-3 font-mono-num text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
+                    className="min-h-[44px] shrink-0 rounded-lg bg-[#1F5E55] px-3 font-mono-num text-xs font-bold text-white hover:bg-[#164740] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
                   >
                     {formatVND(nextTray.cost)}
                   </button>

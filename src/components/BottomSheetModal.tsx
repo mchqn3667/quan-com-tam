@@ -21,7 +21,7 @@ export function BottomSheetModal({
   children,
   header,
   footer,
-  maxWidthClass = 'md:max-w-4xl',
+  maxWidthClass = 'md:max-w-2xl xl:max-w-4xl',
   bodyClassName = 'flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6',
   zIndexClass = 'z-50',
   ariaLabel,

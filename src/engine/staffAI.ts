@@ -223,3 +223,140 @@ export function buildStaffWaypoints(
   };
   return buildCustomerWaypoints(grid, from, goalTile, to);
 }
+
+export type OwnerCatTask =
+  | 'PATROL'
+  | 'TEND_GRILL'
+  | 'PREP_COUNTER'
+  | 'DELIVER_ORDER'
+  | 'CLEAN_TABLE';
+
+export interface OwnerCatEntity {
+  id: 'owner-cat';
+  name: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  task: OwnerCatTask;
+  targetX: number;
+  targetY: number;
+  path: GridPoint[];
+  pathIndex: number;
+  walkPhase: number;
+  waitTimer: number;
+  actionAnimTimer: number;
+  carryingItems: MenuItemId[] | null;
+  carryingDrink: DrinkId | null;
+  pendingCleanTableId: string | null;
+}
+
+export const FAT_DOG_BARK_LINES: string[] = [
+  'Quán này bao ngon!',
+  'Chó 50kg bảo chứng uy tín!',
+  'Cho miếng sườn mỡ đi chủ quán...',
+  'Gâu! Nằm đây kéo lộc!',
+  'Sườn thơm nức mũi luôn á gâu!',
+];
+
+export interface FatDogEntity {
+  id: 'cau-vang-50kg';
+  name: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  path: GridPoint[];
+  pathIndex: number;
+  state: 'LYING' | 'WALKING';
+  idleTimer: number;
+  walkPhase: number;
+  barkTimer: number;
+  barkText: string | null;
+}
+
+export function createInitialOwnerCat(params: {
+  counterPos: GridPoint;
+  pathGrid: PathGrid;
+}): OwnerCatEntity {
+  const { counterPos, pathGrid } = params;
+  const cx = Math.min(pathGrid.width - 1, Math.max(0, counterPos.x + 1));
+  const cy = Math.min(pathGrid.height - 1, Math.max(1, counterPos.y + 2));
+  const home = pathGrid.walkable[cy]?.[cx]
+    ? { x: cx + 0.5, y: cy + 0.5 }
+    : { x: Math.max(1.5, counterPos.x + 0.5), y: Math.max(2.5, counterPos.y + 1.5) };
+  return {
+    id: 'owner-cat',
+    name: 'Mèo Chủ Quán',
+    x: home.x,
+    y: home.y,
+    homeX: home.x,
+    homeY: home.y,
+    task: 'PATROL',
+    targetX: home.x,
+    targetY: home.y,
+    path: [],
+    pathIndex: 0,
+    walkPhase: 0,
+    waitTimer: 0.6,
+    actionAnimTimer: 0,
+    carryingItems: null,
+    carryingDrink: null,
+    pendingCleanTableId: null,
+  };
+}
+
+export function pickWalkableSpot(
+  pathGrid: PathGrid,
+  preferredTiles: GridPoint[] = [],
+): GridPoint {
+  for (const pt of preferredTiles) {
+    if (
+      pt.x >= 0 &&
+      pt.x < pathGrid.width &&
+      pt.y >= 1 &&
+      pt.y < pathGrid.height &&
+      pathGrid.walkable[pt.y]?.[pt.x]
+    ) {
+      return { x: pt.x + 0.5, y: pt.y + 0.5 };
+    }
+  }
+  const walkableCells: GridPoint[] = [];
+  for (let y = 1; y < pathGrid.height; y++) {
+    for (let x = 0; x < pathGrid.width; x++) {
+      if (pathGrid.walkable[y]?.[x]) {
+        walkableCells.push({ x: x + 0.5, y: y + 0.5 });
+      }
+    }
+  }
+  if (walkableCells.length === 0) return { x: 2.5, y: 3.5 };
+  return walkableCells[Math.floor(Math.random() * walkableCells.length)];
+}
+
+export function createInitialFatDog(params: {
+  doorPos: GridPoint;
+  pathGrid: PathGrid;
+}): FatDogEntity {
+  const { doorPos, pathGrid } = params;
+  const spot = pickWalkableSpot(pathGrid, [
+    { x: Math.max(1, doorPos.x - 2), y: Math.max(2, doorPos.y - 1) },
+    { x: Math.min(pathGrid.width - 2, doorPos.x + 2), y: Math.max(2, doorPos.y - 1) },
+    { x: Math.max(1, doorPos.x - 1), y: Math.max(2, doorPos.y - 2) },
+    { x: 2, y: Math.max(2, pathGrid.height - 2) },
+  ]);
+  return {
+    id: 'cau-vang-50kg',
+    name: 'Cậu Vàng 50kg',
+    x: spot.x,
+    y: spot.y,
+    targetX: spot.x,
+    targetY: spot.y,
+    path: [],
+    pathIndex: 0,
+    state: 'LYING',
+    idleTimer: 26 + Math.random() * 12,
+    walkPhase: 0,
+    barkTimer: 0,
+    barkText: null,
+  };
+}

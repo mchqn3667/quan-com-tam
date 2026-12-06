@@ -328,8 +328,11 @@ export interface PlacedFurnitureItem {
   locked?: boolean;
 }
 
+export const DOG_MASCOT_AMBIANCE_BONUS = 15;
+
 export interface ShopEffectsSummary {
   ambiancePoints: number;
+  mascotAmbianceBonus: number;
   ambianceTiers: number;
   ambiancePatienceBonus: number;
   ambianceTipBonus: number;
@@ -517,7 +520,7 @@ export function isWallProtectedCell(gridWidth: number, x: number, y: number): bo
  * Rule: Every 20 Ambiance points grants +5% patience, +4% tip amount, +3% full-topping order chance.
  */
 export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSummary {
-  let ambiancePoints = 0;
+  let ambiancePoints = DOG_MASCOT_AMBIANCE_BONUS;
   let amenityPatienceBonus = 0;
   let altarTipRateBonus = 0;
   let extraWarmingTrayCapacity = 0;
@@ -550,6 +553,7 @@ export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSum
 
   return {
     ambiancePoints,
+    mascotAmbianceBonus: DOG_MASCOT_AMBIANCE_BONUS,
     ambianceTiers,
     ambiancePatienceBonus,
     ambianceTipBonus,

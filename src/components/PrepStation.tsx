@@ -91,7 +91,7 @@ export function PrepStation() {
         type="button"
         onClick={() => toggleDrinkItem(drinkId)}
         disabled={!selectedCustomer || isOut}
-        className={`flex min-h-[40px] items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+        className={`flex min-h-[44px] items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
           isSelected
             ? 'border-[#0284C7] bg-[#0284C7] text-white shadow-xs'
             : isWanted
@@ -165,7 +165,7 @@ export function PrepStation() {
     <section
       data-tutorial-target="prep-station"
       aria-label="Trạm lắp ráp dĩa cơm"
-      className="flex flex-1 flex-col justify-between overflow-y-auto bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] sm:px-4 sm:py-3.5"
+      className="flex flex-1 flex-col justify-between overflow-y-auto bg-[#F6F2EA] px-3 py-2.5 text-[#231C16] lg:px-3.5 lg:py-2 xl:px-4 xl:py-3"
     >
       <div className="space-y-2.5 sm:space-y-3">
         {/* Header & Quick Seated Customer Switcher */}

@@ -31,6 +31,7 @@ import {
 } from '../data/furniture';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { useIsCoarsePointer } from '../utils/device';
 import { ChainModal } from './ChainModal';
 import { ExpansionModal } from './ExpansionModal';
 import { MarketModal } from './MarketModal';
@@ -43,6 +44,7 @@ export function BuildToolbar() {
   const [activeCategory, setActiveCategory] =
     useState<FurnitureCategory>('kitchen_seating');
   const [activeModal, setActiveModal] = useState<PrepModalKind>(null);
+  const isCoarsePointer = useIsCoarsePointer();
 
   const day = useGameStore((s) => s.day);
   const cash = useGameStore((s) => s.cash);
@@ -315,13 +317,19 @@ export function BuildToolbar() {
           <span aria-hidden="true" className="opacity-40">
             ·
           </span>
-          <span className="inline-flex items-center gap-1">
+          <span
+            className="inline-flex items-center gap-1 cursor-help"
+            title={`Bao gồm +${shopEffects.mascotAmbianceBonus}đ Chứng nhận quán ngon từ Cậu Vàng Béo 50kg`}
+          >
             <Sparkles className="h-3.5 w-3.5 text-[#D4841A]" aria-hidden="true" />
             <span>
               Thẩm mỹ:{' '}
               <strong className="font-mono-num text-[#B45309]">
                 {shopEffects.ambiancePoints}đ
               </strong>
+              <span className="ml-1 text-[10px] font-semibold text-[#78350F]">
+                (🐕 +{shopEffects.mascotAmbianceBonus})
+              </span>
             </span>
           </span>
         </div>
@@ -407,7 +415,9 @@ export function BuildToolbar() {
                 </div>
                 <p className="text-[11px] text-[#78350F]">
                   {placingDef || movingItem
-                    ? `Kéo trên sàn hoặc bấm Đặt xuống · Góc xoay ${buildRotation}°`
+                    ? isCoarsePointer
+                      ? `Chạm/kéo lên sàn hoặc bấm Đặt xuống · Góc xoay ${buildRotation}°`
+                      : `Kéo trên sàn hoặc bấm Đặt xuống · Góc xoay ${buildRotation}°`
                     : `Vị trí (${selectedItem?.x}, ${selectedItem?.y}) · Góc ${selectedItem?.rotation}°`}
                 </p>
               </div>
