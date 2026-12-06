@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
-import { Flame, Utensils } from 'lucide-react';
+import { Flame, Trophy, Utensils, X } from 'lucide-react';
 import { BuildToolbar } from './components/BuildToolbar';
 import { DaySummaryModal } from './components/DaySummaryModal';
 import { GrillPanel } from './components/GrillPanel';
+import { LevelUpModal } from './components/LevelUpModal';
 import { GameOverModal, PauseModal } from './components/PauseAndGameOverModal';
 import { PrepStation } from './components/PrepStation';
 import { ShopCanvas } from './components/ShopCanvas';
@@ -24,6 +25,17 @@ export default function App() {
   const selectCustomer = useGameStore((s) => s.selectCustomer);
   const mobileTab = useGameStore((s) => s.mobileTab);
   const setMobileTab = useGameStore((s) => s.setMobileTab);
+  const achievementToasts = useGameStore((s) => s.achievementToasts);
+  const dismissAchievementToast = useGameStore((s) => s.dismissAchievementToast);
+
+  useEffect(() => {
+    if (achievementToasts.length === 0) return;
+    const latest = achievementToasts[achievementToasts.length - 1];
+    const timer = window.setTimeout(() => {
+      dismissAchievementToast(latest.id);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [achievementToasts, dismissAchievementToast]);
 
   const goldenCount = grills.filter((g) => g.status === 'golden').length;
   const aboutToBurnCount = grills.filter(
@@ -328,7 +340,38 @@ export default function App() {
       {phase === 'PAUSED' && <PauseModal />}
       {phase === 'DAY_SUMMARY' && <DaySummaryModal />}
       {phase === 'GAME_OVER' && <GameOverModal />}
+      <LevelUpModal />
       <TutorialOverlay />
+
+      {/* Compact Non-Blocking Achievement Toasts at Top Corner */}
+      {achievementToasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed top-12 right-3 z-40 flex max-w-[300px] flex-col gap-1.5 md:top-16 md:right-4"
+        >
+          {achievementToasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-[#FCD34D] bg-[#231D18]/95 px-3 py-2 text-xs text-[#F6F1E7] shadow-lg backdrop-blur-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Trophy className="h-4 w-4 shrink-0 text-[#FCD34D]" aria-hidden="true" />
+                <span className="truncate font-bold">
+                  🏆 Đạt thành tích: {toast.badge} {toast.title}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissAchievementToast(toast.id)}
+                className="shrink-0 rounded p-0.5 text-[#C7BAA5] hover:text-white"
+                aria-label="Đóng thông báo thành tích"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -50,6 +50,21 @@ import {
   computeMarketingEffects,
 } from '../data/marketing';
 import {
+  EXPANSION_LEVEL_REQUIREMENTS,
+  OwnerLevelReward,
+  XP_REWARDS,
+  applyOwnerXpGain,
+} from '../data/levels';
+import {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_MAP,
+  AchievementId,
+  CareerStats,
+  DailyQuestState,
+  createInitialCareerStats,
+  rollDailyQuests,
+} from '../data/questsAndAchievements';
+import {
   CUSTOMER_PERSONAS,
   CustomerGroup,
   CustomerPersona,
@@ -283,6 +298,23 @@ export interface GameStoreState {
   upgrades: UpgradeId[];
   dayStats: DayStats;
 
+  // Owner Level, XP, Gift Inventory, Daily Quests & Career Achievements (Đợt 2)
+  ownerLevel: number;
+  ownerXp: number;
+  pendingLevelUpRewards: OwnerLevelReward[];
+  giftInventory: Partial<Record<FurnitureId, number>>;
+  dailyQuests: DailyQuestState[];
+  burntPorkToday: number;
+  careerStats: CareerStats;
+  unlockedAchievements: AchievementId[];
+  claimedAchievements: AchievementId[];
+  achievementToasts: {
+    id: string;
+    achievementId: AchievementId;
+    title: string;
+    badge: string;
+  }[];
+
   // Clock
   gameMinutes: number;
   displayMinute: number;
@@ -376,12 +408,179 @@ export interface GameStoreState {
   buyUpgrade: (upgradeId: UpgradeId) => void;
   startNextDay: () => void;
 
+  // Level Up, Quests & Achievements Actions
+  claimDailyQuest: (questId: string) => void;
+  claimAchievement: (achievementId: AchievementId) => void;
+  dismissLevelUpModal: () => void;
+  dismissAchievementToast: (toastId: string) => void;
+
   // 60fps Engine Tick
   stepSimulation: (dt: number) => void;
 }
 
 let nextEntityId = 1;
 let nextFeedbackId = 1;
+let nextToastId = 1;
+
+interface ProgressionSnapshot {
+  ownerLevel: number;
+  ownerXp: number;
+  cash: number;
+  inventory: InventoryMap;
+  giftInventory: Partial<Record<FurnitureId, number>>;
+  dailyQuests: DailyQuestState[];
+  burntPorkToday: number;
+  careerStats: CareerStats;
+  unlockedAchievements: AchievementId[];
+  achievementToasts: {
+    id: string;
+    achievementId: AchievementId;
+    title: string;
+    badge: string;
+  }[];
+  pendingLevelUpRewards: OwnerLevelReward[];
+}
+
+interface ProgressionDeltaEvent {
+  xpGained?: number;
+  platesServed?: number;
+  goldenPork?: number;
+  drinksSold?: number;
+  tablesCleaned?: number;
+  revenue?: number;
+  burntPork?: number;
+  specialCombos?: number;
+  shippersServed?: number;
+  markDayCompleted?: boolean;
+  servedTodayTotal?: number;
+  currentCash?: number;
+  currentAmbiance?: number;
+  unlockedBranchesCount?: number;
+  hasHiredAllThreeRoles?: boolean;
+}
+
+function applyProgressionPatch(
+  base: ProgressionSnapshot,
+  ev: ProgressionDeltaEvent,
+): ProgressionSnapshot & { gainedLevelCount: number } {
+  const nextCareer: CareerStats = {
+    ...base.careerStats,
+    totalPlatesServed: base.careerStats.totalPlatesServed + (ev.platesServed ?? 0),
+    totalGoldenPork: base.careerStats.totalGoldenPork + (ev.goldenPork ?? 0),
+    totalDrinksSold: base.careerStats.totalDrinksSold + (ev.drinksSold ?? 0),
+    totalTablesCleaned: base.careerStats.totalTablesCleaned + (ev.tablesCleaned ?? 0),
+    totalSpecialServed: base.careerStats.totalSpecialServed + (ev.specialCombos ?? 0),
+    daysCompleted: base.careerStats.daysCompleted + (ev.markDayCompleted ? 1 : 0),
+    maxCashReached: Math.max(
+      base.careerStats.maxCashReached,
+      ev.currentCash ?? base.cash,
+    ),
+    maxAmbianceReached: Math.max(
+      base.careerStats.maxAmbianceReached,
+      ev.currentAmbiance ?? base.careerStats.maxAmbianceReached,
+    ),
+    maxBranchesUnlocked: Math.max(
+      base.careerStats.maxBranchesUnlocked,
+      ev.unlockedBranchesCount ?? base.careerStats.maxBranchesUnlocked,
+    ),
+    hasHiredAllThreeRoles:
+      base.careerStats.hasHiredAllThreeRoles || Boolean(ev.hasHiredAllThreeRoles),
+  };
+
+  const nextBurntToday = base.burntPorkToday + (ev.burntPork ?? 0);
+
+  const nextQuests = base.dailyQuests.map((q) => {
+    if (q.claimed) return q;
+    if (q.metric === 'no_burnt_pork') {
+      if (nextBurntToday > 0) {
+        return { ...q, failed: true, completed: false };
+      }
+      if (ev.markDayCompleted && !q.failed && (ev.servedTodayTotal ?? 0) >= 3) {
+        return { ...q, progress: 1, completed: true };
+      }
+      return q;
+    }
+
+    let delta = 0;
+    if (q.metric === 'plates_served') delta = ev.platesServed ?? 0;
+    else if (q.metric === 'golden_pork') delta = ev.goldenPork ?? 0;
+    else if (q.metric === 'drinks_sold') delta = ev.drinksSold ?? 0;
+    else if (q.metric === 'tables_cleaned') delta = ev.tablesCleaned ?? 0;
+    else if (q.metric === 'daily_revenue') delta = ev.revenue ?? 0;
+    else if (q.metric === 'special_combos') delta = ev.specialCombos ?? 0;
+    else if (q.metric === 'shippers_served') delta = ev.shippersServed ?? 0;
+
+    if (delta <= 0) return q;
+    const nextProg = Math.min(q.target, q.progress + delta);
+    return {
+      ...q,
+      progress: nextProg,
+      completed: q.completed || nextProg >= q.target,
+    };
+  });
+
+  const xpRes = applyOwnerXpGain(base.ownerLevel, base.ownerXp, ev.xpGained ?? 0);
+  let nextCash = base.cash;
+  let nextInv = base.inventory;
+  const nextGifts: Partial<Record<FurnitureId, number>> = { ...base.giftInventory };
+  const nextPending = [...base.pendingLevelUpRewards];
+
+  for (const reward of xpRes.rewards) {
+    nextCash += reward.cashBonus;
+    if (reward.giftFurniture) {
+      const fid = reward.giftFurniture.id;
+      nextGifts[fid] = (nextGifts[fid] ?? 0) + reward.giftFurniture.quantity;
+    }
+    if (reward.giftIngredients) {
+      nextInv = { ...nextInv };
+      for (const [ing, qty] of Object.entries(reward.giftIngredients.items)) {
+        const key = ing as IngredientId;
+        nextInv[key] = (nextInv[key] ?? 0) + (qty ?? 0);
+      }
+    }
+    nextPending.push(reward);
+  }
+
+  nextCareer.maxCashReached = Math.max(nextCareer.maxCashReached, nextCash);
+
+  const nextUnlocked = [...base.unlockedAchievements];
+  const nextToasts = [...base.achievementToasts];
+  for (const def of ACHIEVEMENT_CATALOG) {
+    if (nextUnlocked.includes(def.id)) continue;
+    const prog = def.getProgress({
+      career: nextCareer,
+      ownerLevel: xpRes.nextLevel,
+    });
+    if (prog >= def.target) {
+      nextUnlocked.push(def.id);
+      nextToasts.push({
+        id: `ach-toast-${nextToastId++}`,
+        achievementId: def.id,
+        title: def.title,
+        badge: def.badge,
+      });
+    }
+  }
+
+  if (xpRes.rewards.length > 0 || nextUnlocked.length > base.unlockedAchievements.length) {
+    soundEngine.playUpgradeOrSummary();
+  }
+
+  return {
+    ownerLevel: xpRes.nextLevel,
+    ownerXp: xpRes.nextXp,
+    cash: nextCash,
+    inventory: nextInv,
+    giftInventory: nextGifts,
+    dailyQuests: nextQuests,
+    burntPorkToday: nextBurntToday,
+    careerStats: nextCareer,
+    unlockedAchievements: nextUnlocked,
+    achievementToasts: nextToasts.slice(-3),
+    pendingLevelUpRewards: nextPending,
+    gainedLevelCount: xpRes.rewards.length,
+  };
+}
 
 function deriveShopLayout(
   gridWidth: number,
@@ -901,6 +1100,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     ECONOMY_CONFIG.startingReputation,
     1,
   ),
+  ownerLevel: 1,
+  ownerXp: 0,
+  pendingLevelUpRewards: [],
+  giftInventory: {},
+  dailyQuests: rollDailyQuests(1, 1),
+  burntPorkToday: 0,
+  careerStats: createInitialCareerStats(),
+  unlockedAchievements: [],
+  claimedAchievements: [],
+  achievementToasts: [],
 
   gameMinutes: ECONOMY_CONFIG.prepStartMinute,
   displayMinute: ECONOMY_CONFIG.prepStartMinute,
@@ -997,6 +1206,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         1,
         'xom_chieu',
       ),
+      ownerLevel: 1,
+      ownerXp: 0,
+      pendingLevelUpRewards: [],
+      giftInventory: {},
+      dailyQuests: rollDailyQuests(1, 1),
+      burntPorkToday: 0,
+      careerStats: createInitialCareerStats(),
+      unlockedAchievements: [],
+      claimedAchievements: [],
+      achievementToasts: [],
       gameMinutes: ECONOMY_CONFIG.prepStartMinute,
       displayMinute: ECONOMY_CONFIG.prepStartMinute,
       peakLabel: null,
@@ -1158,6 +1377,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       reputation: saveData.stars,
       upgrades: [...saveData.upgrades],
       dayStats: restoredDayStats,
+      ownerLevel: saveData.ownerLevel ?? 1,
+      ownerXp: saveData.ownerXp ?? 0,
+      pendingLevelUpRewards: [],
+      giftInventory: { ...(saveData.giftInventory ?? {}) },
+      dailyQuests:
+        saveData.dailyQuests && saveData.dailyQuests.length > 0
+          ? saveData.dailyQuests.map((q) => ({ ...q }))
+          : rollDailyQuests(saveData.day, saveData.ownerLevel ?? 1),
+      burntPorkToday: 0,
+      careerStats: saveData.careerStats
+        ? { ...saveData.careerStats }
+        : createInitialCareerStats(),
+      unlockedAchievements: [...(saveData.unlockedAchievements ?? [])],
+      claimedAchievements: [...(saveData.claimedAchievements ?? [])],
+      achievementToasts: [],
       gameMinutes:
         restoredPhase === 'DAY_SUMMARY'
           ? ECONOMY_CONFIG.dayEndMinute
@@ -1575,7 +1809,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return false;
       }
 
-      if (state.cash < def.cost) {
+      const freeQty = state.giftInventory[state.placingFurnitureId] ?? 0;
+      const effectiveCost = freeQty > 0 ? 0 : def.cost;
+
+      if (effectiveCost > 0 && state.cash < effectiveCost) {
         soundEngine.playError();
         set({
           feedback: {
@@ -1622,11 +1859,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         x: gx,
         y: gy,
         rotation: state.buildRotation,
-        purchaseCost: def.cost,
+        purchaseCost: effectiveCost,
       };
 
       const nextFurniture = [...state.furniture, newItem];
-      const nextCash = state.cash - def.cost;
+      const nextGifts = { ...state.giftInventory };
+      if (freeQty > 0) {
+        if (freeQty <= 1) delete nextGifts[state.placingFurnitureId];
+        else nextGifts[state.placingFurnitureId] = freeQty - 1;
+      }
+      const nextCash = state.cash - effectiveCost;
       const derived = deriveShopLayout(
         state.gridWidth,
         state.gridHeight,
@@ -1657,19 +1899,48 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       );
       pushFloatingText(
         state.floatingTexts,
-        `-${formatVND(def.cost)}`,
+        freeQty > 0 ? '🎁 Miễn phí!' : `-${formatVND(effectiveCost)}`,
         gx + w / 2,
         gy + 0.2,
-        '#FDBA74',
+        freeQty > 0 ? '#6EE7B7' : '#FDBA74',
         newLabel,
       );
 
+      const prog = applyProgressionPatch(
+        {
+          ownerLevel: state.ownerLevel,
+          ownerXp: state.ownerXp,
+          cash: nextCash,
+          inventory: state.inventory,
+          giftInventory: nextGifts,
+          dailyQuests: state.dailyQuests,
+          burntPorkToday: state.burntPorkToday,
+          careerStats: state.careerStats,
+          unlockedAchievements: state.unlockedAchievements,
+          achievementToasts: state.achievementToasts,
+          pendingLevelUpRewards: state.pendingLevelUpRewards,
+        },
+        { currentAmbiance: derived.ambiancePoints, currentCash: nextCash },
+      );
+
+      const remainingFree = prog.giftInventory[state.placingFurnitureId] ?? 0;
+      const canContinueSame = remainingFree > 0 || prog.cash >= def.cost;
+
       set({
-        cash: nextCash,
+        cash: prog.cash,
+        inventory: prog.inventory,
+        giftInventory: prog.giftInventory,
+        ownerLevel: prog.ownerLevel,
+        ownerXp: prog.ownerXp,
+        dailyQuests: prog.dailyQuests,
+        careerStats: prog.careerStats,
+        unlockedAchievements: prog.unlockedAchievements,
+        achievementToasts: prog.achievementToasts,
+        pendingLevelUpRewards: prog.pendingLevelUpRewards,
         furniture: nextFurniture,
-        placingFurnitureId: nextCash >= def.cost ? state.placingFurnitureId : null,
-        selectedFurnitureId: nextCash >= def.cost ? null : newItem.id,
-        buildCursorCell: nextCash >= def.cost ? state.buildCursorCell : null,
+        placingFurnitureId: canContinueSame ? state.placingFurnitureId : null,
+        selectedFurnitureId: canContinueSame ? null : newItem.id,
+        buildCursorCell: canContinueSame ? state.buildCursorCell : null,
         ...derived,
         branches: snapshotActiveBranch(state, {
           furniture: nextFurniture,
@@ -1679,7 +1950,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         feedback: {
           id: nextFeedbackId++,
           tone: 'success',
-          message: `Đã lắp ${newLabel} (-${formatVND(def.cost)}). ${def.effectSummary}`,
+          message:
+            freeQty > 0
+              ? `Đã lắp quà tặng ${newLabel} (0đ)! ${def.effectSummary}`
+              : `Đã lắp ${newLabel} (-${formatVND(effectiveCost)}). ${def.effectSummary}`,
         },
       });
       return true;
@@ -1823,6 +2097,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       (t) => t.level === state.expansionLevel + 1,
     );
     if (!nextTier) return;
+
+    const requiredOwnerLv = EXPANSION_LEVEL_REQUIREMENTS[nextTier.level];
+    if (state.ownerLevel < requiredOwnerLv) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Cần đạt Chủ Quán Level ${requiredOwnerLv} để mở khóa ${nextTier.name}!`,
+        },
+      });
+      return;
+    }
 
     if (state.cash < nextTier.upgradeCost) {
       soundEngine.playError();
@@ -2403,9 +2690,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pathGrid: state.pathGrid,
     });
 
+    const hasAllThree = (['assistant_chef', 'waiter', 'janitor'] as const).every(
+      (r) => positioned.some((s) => normalizeStaffRole(s.role) === r),
+    );
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash,
+        inventory: state.inventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      { hasHiredAllThreeRoles: hasAllThree },
+    );
+
     soundEngine.playUpgradeOrSummary();
     set({
       staff: positioned,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
       branches: snapshotActiveBranch(state, { staff: positioned }),
       feedback: {
         id: nextFeedbackId++,
@@ -2510,10 +2820,31 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     };
 
+    const unlockedCount = Object.values(nextBranches).filter((b) => b.unlocked).length;
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash - def.unlockCost,
+        inventory: state.inventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      { unlockedBranchesCount: unlockedCount },
+    );
+
     soundEngine.playUpgradeOrSummary();
     set({
-      cash: state.cash - def.unlockCost,
+      cash: prog.cash,
       branches: nextBranches,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
@@ -2820,10 +3151,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         '+1 Khay giữ nóng',
       );
 
+      const prog = applyProgressionPatch(
+        {
+          ownerLevel: state.ownerLevel,
+          ownerXp: state.ownerXp,
+          cash: state.cash,
+          inventory: state.inventory,
+          giftInventory: state.giftInventory,
+          dailyQuests: state.dailyQuests,
+          burntPorkToday: state.burntPorkToday,
+          careerStats: state.careerStats,
+          unlockedAchievements: state.unlockedAchievements,
+          achievementToasts: state.achievementToasts,
+          pendingLevelUpRewards: state.pendingLevelUpRewards,
+        },
+        { xpGained: XP_REWARDS.goldenPorkPickup, goldenPork: 1 },
+      );
+
       const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
       set({
         grills: nextGrills,
         warmingTrayCount: state.warmingTrayCount + 1,
+        cash: prog.cash,
+        inventory: prog.inventory,
+        giftInventory: prog.giftInventory,
+        ownerLevel: prog.ownerLevel,
+        ownerXp: prog.ownerXp,
+        dailyQuests: prog.dailyQuests,
+        careerStats: prog.careerStats,
+        unlockedAchievements: prog.unlockedAchievements,
+        achievementToasts: prog.achievementToasts,
+        pendingLevelUpRewards: prog.pendingLevelUpRewards,
         tutorialFlags: { ...state.tutorialFlags, collectedGolden: true },
         tutorialStep: shouldAdvanceTutorial ? 3 : state.tutorialStep,
         mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
@@ -3029,10 +3387,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     if (collected === 0) return;
     soundEngine.playPickUpPork();
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash,
+        inventory: state.inventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      { xpGained: XP_REWARDS.goldenPorkPickup * collected, goldenPork: collected },
+    );
+
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 2;
     set({
       grills: nextGrills,
       warmingTrayCount: nextTray,
+      cash: prog.cash,
+      inventory: prog.inventory,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
       tutorialFlags: { ...state.tutorialFlags, collectedGolden: true },
       tutorialStep: shouldAdvanceTutorial ? 3 : state.tutorialStep,
       mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
@@ -3079,10 +3464,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       '#38BDF8',
     );
 
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash,
+        inventory: state.inventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      { xpGained: XP_REWARDS.cleanTable, tablesCleaned: 1 },
+    );
+
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 5;
     set({
       tables: nextTables,
       staff: nextStaff,
+      cash: prog.cash,
+      inventory: prog.inventory,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
       tutorialFlags: { ...state.tutorialFlags, cleanedDirtyTable: true },
       tutorialStep: shouldAdvanceTutorial ? 6 : state.tutorialStep,
       feedback: {
@@ -3630,12 +4042,50 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       state.activeBranchId,
     );
 
+    const earnedCash = state.cash + orderPrice + tip - emergencySpend;
+    const xpEarned =
+      customer.isSpecialCombo || hasWantedDrink
+        ? XP_REWARDS.serveSpecialOrDrinkBonus
+        : XP_REWARDS.servePlate;
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: earnedCash,
+        inventory: nextInv,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      {
+        xpGained: xpEarned,
+        platesServed: 1,
+        drinksSold: hasWantedDrink ? 1 : 0,
+        specialCombos: customer.isSpecialCombo ? 1 : 0,
+        shippersServed: customer.group === 'shipper' ? 1 : 0,
+        revenue: orderPrice,
+        currentCash: earnedCash,
+      },
+    );
+
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 4;
     set({
-      cash: state.cash + orderPrice + tip - emergencySpend,
+      cash: prog.cash,
       reputation: nextRep,
-      inventory: nextInv,
+      inventory: prog.inventory,
       drinkInventory: nextDrinks,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
       warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
       customers: nextCustomers,
       selectedCustomerId: nextWaiting ? nextWaiting.id : null,
@@ -3666,6 +4116,129 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               : `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip ${formatVND(tip)}.`,
       },
     });
+  },
+
+  claimDailyQuest: (questId) => {
+    const state = get();
+    const quest = state.dailyQuests.find((q) => q.id === questId);
+    if (!quest || !quest.completed || quest.claimed || quest.failed) return;
+
+    const nextQuests = state.dailyQuests.map((q) =>
+      q.id === questId ? { ...q, claimed: true } : q,
+    );
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash + quest.rewardCash,
+        inventory: state.inventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: nextQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      {
+        xpGained: quest.rewardXp,
+        currentCash: state.cash + quest.rewardCash,
+      },
+    );
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: prog.cash,
+      inventory: prog.inventory,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Hoàn thành nhiệm vụ "${quest.title}": +${formatVND(quest.rewardCash)} & +${quest.rewardXp} XP!`,
+      },
+    });
+    saveGameToStorage(get());
+  },
+
+  claimAchievement: (achievementId) => {
+    const state = get();
+    if (!state.unlockedAchievements.includes(achievementId)) return;
+    if (state.claimedAchievements.includes(achievementId)) return;
+    const def = ACHIEVEMENT_MAP[achievementId];
+    if (!def) return;
+
+    const nextClaimed = [...state.claimedAchievements, achievementId];
+    const nextGifts = { ...state.giftInventory };
+    if (def.rewardFurniture) {
+      const fid = def.rewardFurniture.id;
+      nextGifts[fid] = (nextGifts[fid] ?? 0) + def.rewardFurniture.quantity;
+    }
+
+    const nextRep = def.rewardReputation
+      ? Math.min(
+          ECONOMY_CONFIG.maxReputation,
+          Number((state.reputation + def.rewardReputation).toFixed(2)),
+        )
+      : state.reputation;
+
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash + def.rewardCash,
+        inventory: state.inventory,
+        giftInventory: nextGifts,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      {
+        xpGained: def.rewardXp,
+        currentCash: state.cash + def.rewardCash,
+      },
+    );
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: prog.cash,
+      reputation: nextRep,
+      inventory: prog.inventory,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      claimedAchievements: nextClaimed,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Nhận thành tích "${def.title}": +${formatVND(def.rewardCash)}${def.rewardXp > 0 ? ` · +${def.rewardXp} XP` : ''}${def.rewardFurniture ? ` · Tặng ${def.rewardFurniture.name}` : ''}!`,
+      },
+    });
+    saveGameToStorage(get());
+  },
+
+  dismissLevelUpModal: () => {
+    set({ pendingLevelUpRewards: [] });
+  },
+
+  dismissAchievementToast: (toastId) => {
+    set((state) => ({
+      achievementToasts: state.achievementToasts.filter((t) => t.id !== toastId),
+    }));
   },
 
   buyUpgrade: (upgradeId) => {
@@ -3778,6 +4351,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       spawnTimer: 1.5,
       cameraShake: 0,
       hitstopTimer: 0,
+      dailyQuests: rollDailyQuests(nextDay, state.ownerLevel),
+      burntPorkToday: 0,
       dayStats: createInitialDayStats(
         state.cash,
         state.reputation,
@@ -3848,6 +4423,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let inventoryMutated = false;
     let nextDrinkInventory = state.drinkInventory;
     let drinkInventoryMutated = false;
+    let simXp = 0;
+    let simPlates = 0;
+    let simGolden = 0;
+    let simDrinks = 0;
+    let simCleaned = 0;
+    let simRevenue = 0;
+    let simBurnt = 0;
+    let simSpecial = 0;
+    let simShippers = 0;
 
     // 1. Advance Game Clock & check Power Outage window
     if (state.gameMinutes < ECONOMY_CONFIG.dayEndMinute) {
@@ -3978,6 +4562,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           state.cameraShake = 6;
           state.hitstopTimer = 0.04;
           nextDayStats.burntPorkCount += 1;
+          simBurnt += 1;
           dayStatsMutated = true;
           pushFloatingText(
             state.floatingTexts,
@@ -4065,6 +4650,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           goldenSlot.progress = 0;
           goldenSlot.pulse = 1;
           nextTrayCount += 1;
+          simXp += XP_REWARDS.goldenPorkPickup;
+          simGolden += 1;
           soundEngine.playPickUpPork();
           spawnParticleBurst(
             state.particles,
@@ -4117,6 +4704,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             if (targetTable && targetTable.hasDirtyDishes) {
               targetTable.hasDirtyDishes = false;
               tablesMutated = true;
+              simXp += XP_REWARDS.cleanTable;
+              simCleaned += 1;
               const repBonus = 0.03 + (member.level - 1) * 0.01;
               nextReputation = Math.min(
                 ECONOMY_CONFIG.maxReputation,
@@ -4293,6 +4882,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               nextDayStats.tips += tip;
               nextDayStats.servedCount += 1;
               nextDayStats.perfectCount += 1;
+              simXp +=
+                cust.isSpecialCombo || hasWantedDrink
+                  ? XP_REWARDS.serveSpecialOrDrinkBonus
+                  : XP_REWARDS.servePlate;
+              simPlates += 1;
+              if (hasWantedDrink) simDrinks += 1;
+              if (cust.isSpecialCombo) simSpecial += 1;
+              if (cust.group === 'shipper') simShippers += 1;
+              simRevenue += orderPrice;
               dayStatsMutated = true;
             }
 
@@ -4305,6 +4903,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             if (targetTable && targetTable.hasDirtyDishes) {
               targetTable.hasDirtyDishes = false;
               tablesMutated = true;
+              simXp += XP_REWARDS.cleanTable;
+              simCleaned += 1;
               if (isTutorialProtection && tutorialStepOverride === 5) {
                 tutorialStepOverride = 6;
               }
@@ -4877,13 +5477,52 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       nextDayStats.spoiledUnits = spoiledUnits;
       nextDayStats.branchReports = branchReports;
 
+      const dayProg = applyProgressionPatch(
+        {
+          ownerLevel: state.ownerLevel,
+          ownerXp: state.ownerXp,
+          cash: cashAfterExpenses,
+          inventory: spoiledInv,
+          giftInventory: state.giftInventory,
+          dailyQuests: state.dailyQuests,
+          burntPorkToday: state.burntPorkToday,
+          careerStats: state.careerStats,
+          unlockedAchievements: state.unlockedAchievements,
+          achievementToasts: state.achievementToasts,
+          pendingLevelUpRewards: state.pendingLevelUpRewards,
+        },
+        {
+          xpGained: simXp + XP_REWARDS.completeDay,
+          platesServed: simPlates,
+          goldenPork: simGolden,
+          drinksSold: simDrinks,
+          tablesCleaned: simCleaned,
+          revenue: simRevenue,
+          burntPork: simBurnt,
+          specialCombos: simSpecial,
+          shippersServed: simShippers,
+          markDayCompleted: true,
+          servedTodayTotal: nextDayStats.servedCount,
+          currentCash: cashAfterExpenses,
+        },
+      );
+
       soundEngine.playUpgradeOrSummary();
       set({
         phase: 'DAY_SUMMARY',
-        cash: cashAfterExpenses,
+        cash: dayProg.cash,
         reputation: nextReputation,
         branches: updatedBranches,
-        inventory: spoiledInv,
+        inventory: dayProg.inventory,
+        giftInventory: dayProg.giftInventory,
+        ownerLevel: dayProg.ownerLevel,
+        ownerXp: dayProg.ownerXp,
+        dailyQuests: dayProg.dailyQuests,
+        burntPorkToday: dayProg.burntPorkToday,
+        careerStats: dayProg.careerStats,
+        unlockedAchievements: dayProg.unlockedAchievements,
+        achievementToasts: dayProg.achievementToasts,
+        pendingLevelUpRewards: dayProg.pendingLevelUpRewards,
         drinkInventory: drinkInventoryMutated ? nextDrinkInventory : state.drinkInventory,
         warmingTrayCount: nextTrayCount,
         displayMinute: ECONOMY_CONFIG.dayEndMinute,
@@ -4905,6 +5544,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
+    const hasProgDelta =
+      simXp > 0 ||
+      simPlates > 0 ||
+      simGolden > 0 ||
+      simDrinks > 0 ||
+      simCleaned > 0 ||
+      simRevenue > 0 ||
+      simBurnt > 0 ||
+      simSpecial > 0 ||
+      simShippers > 0;
+
     if (
       needsReactSync ||
       cashDelta !== 0 ||
@@ -4913,18 +5563,68 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       tablesMutated ||
       readyPlatesMutated ||
       resetDraftOnLeave ||
+      hasProgDelta ||
       nextLockedId !== state.lockedOrderId ||
       tutorialStepOverride !== state.tutorialStep
     ) {
+      const tickProg = hasProgDelta
+        ? applyProgressionPatch(
+            {
+              ownerLevel: state.ownerLevel,
+              ownerXp: state.ownerXp,
+              cash: state.cash + cashDelta,
+              inventory: nextInventory,
+              giftInventory: state.giftInventory,
+              dailyQuests: state.dailyQuests,
+              burntPorkToday: state.burntPorkToday,
+              careerStats: state.careerStats,
+              unlockedAchievements: state.unlockedAchievements,
+              achievementToasts: state.achievementToasts,
+              pendingLevelUpRewards: state.pendingLevelUpRewards,
+            },
+            {
+              xpGained: simXp,
+              platesServed: simPlates,
+              goldenPork: simGolden,
+              drinksSold: simDrinks,
+              tablesCleaned: simCleaned,
+              revenue: simRevenue,
+              burntPork: simBurnt,
+              specialCombos: simSpecial,
+              shippersServed: simShippers,
+              currentCash: state.cash + cashDelta,
+            },
+          )
+        : null;
+
       set({
-        cash: state.cash + cashDelta,
+        cash: tickProg ? tickProg.cash : state.cash + cashDelta,
         displayMinute: state.displayMinute,
         peakLabel: state.peakLabel,
         isPowerOutageActive: state.isPowerOutageActive,
         reputation: nextReputation,
         warmingTrayCount: nextTrayCount,
-        inventory: inventoryMutated ? nextInventory : state.inventory,
+        inventory: tickProg
+          ? tickProg.inventory
+          : inventoryMutated
+            ? nextInventory
+            : state.inventory,
         drinkInventory: drinkInventoryMutated ? nextDrinkInventory : state.drinkInventory,
+        ownerLevel: tickProg ? tickProg.ownerLevel : state.ownerLevel,
+        ownerXp: tickProg ? tickProg.ownerXp : state.ownerXp,
+        giftInventory: tickProg ? tickProg.giftInventory : state.giftInventory,
+        dailyQuests: tickProg ? tickProg.dailyQuests : state.dailyQuests,
+        burntPorkToday: tickProg ? tickProg.burntPorkToday : state.burntPorkToday,
+        careerStats: tickProg ? tickProg.careerStats : state.careerStats,
+        unlockedAchievements: tickProg
+          ? tickProg.unlockedAchievements
+          : state.unlockedAchievements,
+        achievementToasts: tickProg
+          ? tickProg.achievementToasts
+          : state.achievementToasts,
+        pendingLevelUpRewards: tickProg
+          ? tickProg.pendingLevelUpRewards
+          : state.pendingLevelUpRewards,
         selectedCustomerId: nextSelectedId,
         lockedOrderId: nextLockedId,
         plateDraft:

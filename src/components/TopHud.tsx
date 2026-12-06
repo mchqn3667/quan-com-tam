@@ -6,21 +6,30 @@ import {
   Settings,
   Sparkles,
   Star,
+  Trophy,
   Volume2,
   VolumeX,
   ZapOff,
 } from 'lucide-react';
 import { BRANCHES } from '../data/branches';
+import { getXpRequiredForLevel } from '../data/levels';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 import { ChainModal } from './ChainModal';
+import { QuestModal } from './QuestModal';
 import { SettingsModal } from './SettingsModal';
 
 export function TopHud() {
   const [chainOpen, setChainOpen] = useState(false);
+  const [questOpen, setQuestOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const day = useGameStore((s) => s.day);
+  const ownerLevel = useGameStore((s) => s.ownerLevel);
+  const ownerXp = useGameStore((s) => s.ownerXp);
+  const dailyQuests = useGameStore((s) => s.dailyQuests);
+  const unlockedAchievements = useGameStore((s) => s.unlockedAchievements);
+  const claimedAchievements = useGameStore((s) => s.claimedAchievements);
   const displayMinute = useGameStore((s) => s.displayMinute);
   const peakLabel = useGameStore((s) => s.peakLabel);
   const cash = useGameStore((s) => s.cash);
@@ -41,6 +50,11 @@ export function TopHud() {
   const isPrep = phase === 'MORNING_PREP';
   const activeBranch = BRANCHES[activeBranchId];
   const unlockedCount = Object.values(branches).filter((b) => b.unlocked).length;
+  const xpNeeded = getXpRequiredForLevel(ownerLevel);
+  const xpPct = Math.min(100, Math.round((ownerXp / xpNeeded) * 100));
+  const unclaimedCount =
+    dailyQuests.filter((q) => q.completed && !q.claimed && !q.failed).length +
+    unlockedAchievements.filter((id) => !claimedAchievements.includes(id)).length;
 
   return (
     <>
@@ -51,12 +65,27 @@ export function TopHud() {
             type="button"
             data-tutorial-target="hud-chain"
             onClick={() => setChainOpen(true)}
-            className="inline-flex h-8 min-w-0 max-w-[92px] shrink items-center gap-1 rounded-md border border-[#4A3F35] bg-[#27211D] px-1.5 text-[11px] font-bold text-[#FCD34D]"
+            className="inline-flex h-8 min-w-0 max-w-[78px] shrink items-center gap-1 rounded-md border border-[#4A3F35] bg-[#27211D] px-1.5 text-[11px] font-bold text-[#FCD34D]"
             title={`${activeBranch.name} · Mở Bản đồ Chuỗi`}
           >
             <MapPin className="h-3 w-3 shrink-0 text-[#FB923C]" aria-hidden="true" />
             <span className="truncate">{activeBranch.name.replace('Đường ', '')}</span>
           </button>
+
+          <div
+            className="flex flex-col items-center rounded bg-[#2F261E] px-1.5 py-0.5 shrink-0"
+            title={`Chủ quán Level ${ownerLevel} · ${ownerXp}/${xpNeeded} XP`}
+          >
+            <span className="font-mono-num text-[9px] font-extrabold leading-none text-[#FCD34D]">
+              LV.{ownerLevel}
+            </span>
+            <span className="mt-0.5 h-1 w-7 overflow-hidden rounded-full bg-[#4A3F35]">
+              <span
+                className="block h-full bg-[#FBBF24]"
+                style={{ width: `${xpPct}%` }}
+              />
+            </span>
+          </div>
 
           <span
             className={`font-mono-num text-[11px] font-bold whitespace-nowrap shrink-0 ${
@@ -86,6 +115,20 @@ export function TopHud() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => setQuestOpen(true)}
+            aria-label="Nhiệm vụ & Thành tích"
+            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
+          >
+            <Trophy className="h-4 w-4" />
+            {unclaimedCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[9px] font-extrabold text-white">
+                {unclaimedCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             disabled={isPrep}
             onClick={togglePause}
             aria-label={isPaused ? 'Tiếp tục' : 'Tạm dừng'}
@@ -96,6 +139,22 @@ export function TopHud() {
             }`}
           >
             {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuestOpen(true)}
+            aria-label="Nhiệm vụ & Thành tích"
+            title="Nhiệm vụ hằng ngày & Thành tích toàn chuỗi"
+            className="relative flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+          >
+            <Trophy className="h-4 w-4" />
+            <span className="hidden lg:inline">Nhiệm vụ</span>
+            {unclaimedCount > 0 && (
+              <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[10px] font-extrabold text-white">
+                {unclaimedCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -116,6 +175,26 @@ export function TopHud() {
           <h1 className="font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0">
             Cơm Tấm Sài Gòn
           </h1>
+
+          <div
+            className="flex items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2 py-1 shrink-0"
+            title={`Chủ quán Level ${ownerLevel} · ${ownerXp}/${xpNeeded} XP`}
+          >
+            <span className="font-mono-num text-xs font-extrabold text-[#FCD34D]">
+              LV.{ownerLevel}
+            </span>
+            <div className="flex flex-col">
+              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[#3A3129]">
+                <div
+                  className="h-full bg-[#F59E0B] transition-all"
+                  style={{ width: `${xpPct}%` }}
+                />
+              </div>
+              <span className="mt-0.5 font-mono-num text-[9px] leading-none text-[#C7BAA5]">
+                {ownerXp}/{xpNeeded} XP
+              </span>
+            </div>
+          </div>
 
           <button
             type="button"
@@ -283,6 +362,22 @@ export function TopHud() {
 
           <button
             type="button"
+            onClick={() => setQuestOpen(true)}
+            aria-label="Nhiệm vụ & Thành tích"
+            title="Nhiệm vụ hằng ngày & Thành tích toàn chuỗi"
+            className="relative flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+          >
+            <Trophy className="h-4 w-4" />
+            <span className="hidden lg:inline">Nhiệm vụ</span>
+            {unclaimedCount > 0 && (
+              <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[10px] font-extrabold text-white">
+                {unclaimedCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Cài đặt, Sao lưu & Hướng dẫn"
             title="Cài đặt, Sao lưu .json & Hướng dẫn"
@@ -294,6 +389,7 @@ export function TopHud() {
       </header>
 
       {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
+      {questOpen && <QuestModal onClose={() => setQuestOpen(false)} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </>
   );

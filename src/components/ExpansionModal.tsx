@@ -1,4 +1,4 @@
-import { Building2, Check, Flame, ShieldAlert, Sparkles, X, Zap } from 'lucide-react';
+import { Building2, Check, Flame, Lock, ShieldAlert, Sparkles, X, Zap } from 'lucide-react';
 import { computeBranchDailyRent } from '../data/branches';
 import {
   BACKUP_GENERATOR_UPGRADE,
@@ -7,6 +7,10 @@ import {
   SHOP_EXPANSION_TIERS,
   WARMING_TRAY_TIERS,
 } from '../data/expansions';
+import {
+  EXPANSION_LEVEL_REQUIREMENTS,
+  getXpRequiredForLevel,
+} from '../data/levels';
 import { formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 import { BottomSheetModal } from './BottomSheetModal';
@@ -18,6 +22,8 @@ interface ExpansionModalProps {
 export function ExpansionModal({ onClose }: ExpansionModalProps) {
   const activeBranchId = useGameStore((s) => s.activeBranchId);
   const cash = useGameStore((s) => s.cash);
+  const ownerLevel = useGameStore((s) => s.ownerLevel);
+  const ownerXp = useGameStore((s) => s.ownerXp);
   const expansionLevel = useGameStore((s) => s.expansionLevel);
   const grillLevel = useGameStore((s) => s.grillLevel);
   const warmingTrayLevel = useGameStore((s) => s.warmingTrayLevel);
@@ -78,15 +84,36 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
     >
           {/* Column 1: 4-Tier Floor Expansion */}
           <div className="space-y-3 md:col-span-7">
-            <h3 className="text-sm font-bold text-[#231C16]">
-              1. Nâng cấp Mặt bằng 4 Cấp (A* & Lưới Canvas động)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#231C16]">
+                1. Nâng cấp Mặt bằng 4 Cấp (A* & Lưới Canvas động)
+              </h3>
+              <div className="flex items-center gap-2 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-2.5 py-1 text-xs">
+                <span className="font-extrabold text-[#B45309]">LV.{ownerLevel}</span>
+                <div className="h-2 w-20 overflow-hidden rounded-full bg-[#E5DEC9]">
+                  <div
+                    className="h-full bg-[#D97706] transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round((ownerXp / getXpRequiredForLevel(ownerLevel)) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <span className="font-mono-num text-[11px] font-semibold text-[#78350F]">
+                  {ownerXp}/{getXpRequiredForLevel(ownerLevel)} XP
+                </span>
+              </div>
+            </div>
             <div className="space-y-2.5">
               {SHOP_EXPANSION_TIERS.map((tier) => {
                 const isOwned = expansionLevel >= tier.level;
                 const isCurrent = expansionLevel === tier.level;
                 const isNext = expansionLevel + 1 === tier.level;
                 const canAfford = cash >= tier.upgradeCost;
+                const requiredLv = EXPANSION_LEVEL_REQUIREMENTS[tier.level];
+                const isLevelUnlocked = ownerLevel >= requiredLv;
 
                 return (
                   <div
@@ -96,12 +123,22 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                         ? 'border-[#1F5E55] bg-[#ECFDF5]'
                         : isOwned
                           ? 'border-[#D6CCB9] bg-[#EFE9DC]/60'
-                          : 'border-[#D6CCB9] bg-white'
+                          : !isLevelUnlocked
+                            ? 'border-[#E5DEC9] bg-[#FAF6EE]'
+                            : 'border-[#D6CCB9] bg-white'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-bold text-[#231C16]">{tier.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-[#231C16]">
+                          <span>{tier.name}</span>
+                          {!isOwned && !isLevelUnlocked && (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#FEE2E2] px-1.5 py-0.5 text-[10px] font-extrabold text-[#B91C1C]">
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              Yêu cầu Level {requiredLv}
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-0.5 flex flex-wrap gap-x-2.5 text-[11px] font-semibold text-[#1F5E55]">
                           <span>Lưới {tier.gridWidth}×{tier.gridHeight}</span>
                           <span>·</span>
@@ -120,6 +157,16 @@ export function ExpansionModal({ onClose }: ExpansionModalProps) {
                           <Check className="h-3.5 w-3.5" />
                           <span>{isCurrent ? 'Đang dùng' : 'Đã qua'}</span>
                         </span>
+                      ) : !isLevelUnlocked ? (
+                        <div className="text-right">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-1.5 text-xs font-bold text-[#991B1B] whitespace-nowrap">
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>🔒 Yêu cầu Level {requiredLv}</span>
+                          </span>
+                          <div className="mt-1 font-mono-num text-[10px] font-semibold text-[#7A6E61]">
+                            XP hiện tại: {ownerXp}/{getXpRequiredForLevel(ownerLevel)} (LV.{ownerLevel})
+                          </div>
+                        </div>
                       ) : isNext ? (
                         <button
                           type="button"

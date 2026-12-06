@@ -20,6 +20,7 @@ import {
   ZapOff,
 } from 'lucide-react';
 import { SHOP_EXPANSION_TIERS, getExpansionTier } from '../data/expansions';
+import { EXPANSION_LEVEL_REQUIREMENTS } from '../data/levels';
 import {
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
@@ -45,6 +46,8 @@ export function BuildToolbar() {
 
   const day = useGameStore((s) => s.day);
   const cash = useGameStore((s) => s.cash);
+  const ownerLevel = useGameStore((s) => s.ownerLevel);
+  const giftInventory = useGameStore((s) => s.giftInventory);
   const expansionLevel = useGameStore((s) => s.expansionLevel);
   const gridWidth = useGameStore((s) => s.gridWidth);
   const gridHeight = useGameStore((s) => s.gridHeight);
@@ -106,6 +109,12 @@ export function BuildToolbar() {
       selectedItem.type !== 'takeout_counter',
   );
   const hasLowStock = Object.values(inventory).some((qty) => qty < 8);
+  const totalGiftCount = Object.values(giftInventory).reduce(
+    (sum, q) => sum + (q ?? 0),
+    0,
+  );
+  const nextTierReqLv = nextTier ? EXPANSION_LEVEL_REQUIREMENTS[nextTier.level] : 1;
+  const nextTierLockedByLevel = Boolean(nextTier && ownerLevel < nextTierReqLv);
 
   return (
     <section
@@ -361,14 +370,26 @@ export function BuildToolbar() {
                 Tiếp theo: {nextTier.shortName} ({nextTier.maxTables} bàn)
               </p>
             </div>
-            <button
-              type="button"
-              onClick={upgradeShopSize}
-              disabled={cash < nextTier.upgradeCost}
-              className="h-8 shrink-0 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-[11px] font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#DDD4C4] disabled:text-[#65594C] whitespace-nowrap"
-            >
-              Mở rộng · {formatVND(nextTier.upgradeCost)}
-            </button>
+            {nextTierLockedByLevel ? (
+              <span className="shrink-0 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] font-bold text-[#991B1B] whitespace-nowrap">
+                🔒 Yêu cầu Level {nextTierReqLv}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={upgradeShopSize}
+                disabled={cash < nextTier.upgradeCost}
+                className="h-8 shrink-0 rounded-lg bg-[#D4841A] px-2.5 font-mono-num text-[11px] font-bold text-white hover:bg-[#B86E10] disabled:cursor-not-allowed disabled:bg-[#DDD4C4] disabled:text-[#65594C] whitespace-nowrap"
+              >
+                Mở rộng · {formatVND(nextTier.upgradeCost)}
+              </button>
+            )}
+          </div>
+        )}
+
+        {totalGiftCount > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#86EFAC] bg-[#ECFDF5] px-3 py-2 text-xs font-bold text-[#15803D]">
+            <span>🎁 Quà tặng Lên cấp / Thành tích: đang có {totalGiftCount} món đặt miễn phí (0đ)!</span>
           </div>
         )}
 
@@ -507,7 +528,8 @@ export function BuildToolbar() {
           <div className="mt-2 space-y-2">
             {categoryItems.map((item) => {
               const isSelectedForPlace = placingFurnitureId === item.id;
-              const affordable = cash >= item.cost;
+              const freeQty = giftInventory[item.id] ?? 0;
+              const affordable = freeQty > 0 || cash >= item.cost;
               const dims = getRotatedDimensions(item.id, 0);
 
               return (
@@ -518,9 +540,11 @@ export function BuildToolbar() {
                   className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F5E55] ${
                     isSelectedForPlace
                       ? 'border-[#1F5E55] bg-[#ECFDF5] ring-1 ring-[#1F5E55]'
-                      : affordable
-                        ? 'border-[#D6CCB9] bg-white hover:border-[#A89B8B] hover:bg-[#FAF7F2]'
-                        : 'border-[#E2DACB] bg-[#EFE9DC]/65 opacity-75 hover:opacity-100'
+                      : freeQty > 0
+                        ? 'border-[#34D399] bg-[#F0FDF4] hover:bg-[#DCFCE7]'
+                        : affordable
+                          ? 'border-[#D6CCB9] bg-white hover:border-[#A89B8B] hover:bg-[#FAF7F2]'
+                          : 'border-[#E2DACB] bg-[#EFE9DC]/65 opacity-75 hover:opacity-100'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -546,13 +570,19 @@ export function BuildToolbar() {
                   </div>
 
                   <div className="shrink-0 text-right">
-                    <span
-                      className={`font-mono-num text-xs font-bold whitespace-nowrap ${
-                        affordable ? 'text-[#C84B24]' : 'text-[#DC2626]'
-                      }`}
-                    >
-                      {formatVND(item.cost)}
-                    </span>
+                    {freeQty > 0 ? (
+                      <span className="inline-block rounded bg-[#16A34A] px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold text-white whitespace-nowrap">
+                        🎁 Miễn phí ×{freeQty}
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-mono-num text-xs font-bold whitespace-nowrap ${
+                          affordable ? 'text-[#C84B24]' : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {formatVND(item.cost)}
+                      </span>
+                    )}
                     <div className="mt-1 text-[10px] font-semibold text-[#65594C]">
                       {isSelectedForPlace ? 'Đang chọn' : 'Click đặt'}
                     </div>

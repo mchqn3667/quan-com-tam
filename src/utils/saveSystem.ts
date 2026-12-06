@@ -20,6 +20,15 @@ import {
   getStarterInventory,
 } from '../data/menu';
 import { clampStaffLevel, normalizeStaffRole } from '../engine/staffAI';
+import {
+  AchievementId,
+  ACHIEVEMENT_MAP,
+  CareerStats,
+  DailyQuestState,
+  createInitialCareerStats,
+  rollDailyQuests,
+} from '../data/questsAndAchievements';
+import { FurnitureId } from '../data/furniture';
 import type { DayStats, GameStoreState } from '../store/useGameStore';
 
 export const SAVE_STORAGE_KEY = 'quan_com_tam_save_v1';
@@ -33,6 +42,13 @@ export interface SavePayloadV1 {
   day: number;
   money: number;
   stars: number;
+  ownerLevel?: number;
+  ownerXp?: number;
+  giftInventory?: Partial<Record<FurnitureId, number>>;
+  dailyQuests?: DailyQuestState[];
+  careerStats?: CareerStats;
+  unlockedAchievements?: AchievementId[];
+  claimedAchievements?: AchievementId[];
   activeBranchId: BranchId;
   branches: Record<BranchId, BranchRuntimeData>;
   upgrades: UpgradeId[];
@@ -90,6 +106,13 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     day: state.day,
     money: state.cash,
     stars: state.reputation,
+    ownerLevel: state.ownerLevel,
+    ownerXp: state.ownerXp,
+    giftInventory: { ...state.giftInventory },
+    dailyQuests: state.dailyQuests.map((q) => ({ ...q })),
+    careerStats: { ...state.careerStats },
+    unlockedAchievements: [...state.unlockedAchievements],
+    claimedAchievements: [...state.claimedAchievements],
     activeBranchId: state.activeBranchId,
     branches,
     upgrades: [...state.upgrades],
@@ -285,6 +308,85 @@ export function parseAndValidateSave(
   const savedPhase =
     obj.savedPhase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP';
 
+  const savedOwnerLevel =
+    typeof obj.ownerLevel === 'number' && Number.isFinite(obj.ownerLevel) && obj.ownerLevel >= 1
+      ? Math.floor(obj.ownerLevel)
+      : 1;
+  const savedOwnerXp =
+    typeof obj.ownerXp === 'number' && Number.isFinite(obj.ownerXp) && obj.ownerXp >= 0
+      ? Math.floor(obj.ownerXp)
+      : 0;
+
+  const giftInventory: Partial<Record<FurnitureId, number>> = {};
+  if (typeof obj.giftInventory === 'object' && obj.giftInventory !== null) {
+    for (const [k, v] of Object.entries(obj.giftInventory as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        giftInventory[k as FurnitureId] = Math.floor(v);
+      }
+    }
+  }
+
+  const defaultCareer = createInitialCareerStats();
+  const rawCareer =
+    typeof obj.careerStats === 'object' && obj.careerStats !== null
+      ? (obj.careerStats as Record<string, unknown>)
+      : null;
+  const careerStats: CareerStats = {
+    totalPlatesServed:
+      typeof rawCareer?.totalPlatesServed === 'number'
+        ? Math.max(0, Math.floor(rawCareer.totalPlatesServed))
+        : defaultCareer.totalPlatesServed,
+    totalGoldenPork:
+      typeof rawCareer?.totalGoldenPork === 'number'
+        ? Math.max(0, Math.floor(rawCareer.totalGoldenPork))
+        : defaultCareer.totalGoldenPork,
+    totalDrinksSold:
+      typeof rawCareer?.totalDrinksSold === 'number'
+        ? Math.max(0, Math.floor(rawCareer.totalDrinksSold))
+        : defaultCareer.totalDrinksSold,
+    totalTablesCleaned:
+      typeof rawCareer?.totalTablesCleaned === 'number'
+        ? Math.max(0, Math.floor(rawCareer.totalTablesCleaned))
+        : defaultCareer.totalTablesCleaned,
+    totalSpecialServed:
+      typeof rawCareer?.totalSpecialServed === 'number'
+        ? Math.max(0, Math.floor(rawCareer.totalSpecialServed))
+        : defaultCareer.totalSpecialServed,
+    daysCompleted:
+      typeof rawCareer?.daysCompleted === 'number'
+        ? Math.max(0, Math.floor(rawCareer.daysCompleted))
+        : Math.max(0, obj.day - 1),
+    maxCashReached:
+      typeof rawCareer?.maxCashReached === 'number'
+        ? Math.max(obj.money, rawCareer.maxCashReached)
+        : Math.max(defaultCareer.maxCashReached, obj.money),
+    maxAmbianceReached:
+      typeof rawCareer?.maxAmbianceReached === 'number'
+        ? Math.max(0, Math.floor(rawCareer.maxAmbianceReached))
+        : defaultCareer.maxAmbianceReached,
+    maxBranchesUnlocked:
+      typeof rawCareer?.maxBranchesUnlocked === 'number'
+        ? Math.max(1, Math.floor(rawCareer.maxBranchesUnlocked))
+        : Object.values(sanitizedBranches).filter((b) => b.unlocked).length,
+    hasHiredAllThreeRoles: Boolean(rawCareer?.hasHiredAllThreeRoles),
+  };
+
+  const unlockedAchievements: AchievementId[] = Array.isArray(obj.unlockedAchievements)
+    ? (obj.unlockedAchievements.filter(
+        (id): id is AchievementId => typeof id === 'string' && id in ACHIEVEMENT_MAP,
+      ) as AchievementId[])
+    : [];
+  const claimedAchievements: AchievementId[] = Array.isArray(obj.claimedAchievements)
+    ? (obj.claimedAchievements.filter(
+        (id): id is AchievementId => typeof id === 'string' && id in ACHIEVEMENT_MAP,
+      ) as AchievementId[])
+    : [];
+
+  const dailyQuests: DailyQuestState[] =
+    Array.isArray(obj.dailyQuests) && obj.dailyQuests.length > 0
+      ? (obj.dailyQuests as DailyQuestState[])
+      : rollDailyQuests(obj.day, savedOwnerLevel);
+
   return {
     ok: true,
     data: {
@@ -299,6 +401,13 @@ export function parseAndValidateSave(
       day: obj.day,
       money: obj.money,
       stars: obj.stars,
+      ownerLevel: savedOwnerLevel,
+      ownerXp: savedOwnerXp,
+      giftInventory,
+      dailyQuests,
+      careerStats,
+      unlockedAchievements,
+      claimedAchievements,
       activeBranchId,
       branches: sanitizedBranches,
       upgrades: Array.isArray(obj.upgrades) ? (obj.upgrades as UpgradeId[]) : [],
