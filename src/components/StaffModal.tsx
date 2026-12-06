@@ -2,6 +2,7 @@ import { ArrowUpCircle, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { getExpansionTier } from '../data/expansions';
 import { formatVND } from '../data/menu';
 import {
+  STAFF_CATALOG,
   STAFF_ROLES_LIST,
   computeTotalDailyPayroll,
   getStaffUpgradeCost,
@@ -91,7 +92,10 @@ export function StaffModal({ onClose }: StaffModalProps) {
                         aria-hidden="true"
                       />
                       <span className="text-sm font-bold text-[#231C16]">
-                        {def.name}
+                        {def.emoji} {def.name}
+                      </span>
+                      <span className="rounded bg-[#EFE9DC] px-1.5 py-0.5 text-[10px] font-bold text-[#574C40]">
+                        {def.roleBadge}
                       </span>
                     </div>
                     <div className="mt-0.5 text-xs font-semibold text-[#1F5E55]">
@@ -129,12 +133,13 @@ export function StaffModal({ onClose }: StaffModalProps) {
 
             {staff.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#C7BEB0] bg-[#EFE9DC]/60 px-4 py-8 text-center text-xs text-[#65594C]">
-                Chưa tuyển nhân viên nào. Bạn có thể tuyển Phụ bếp, Chạy bàn A* hoặc Thu ngân để tự động hóa quán khi đông khách!
+                Chưa tuyển nhân viên nào. Bạn có thể tuyển Nhân viên Nấu nướng 🍳, Phục vụ 🍽️ hoặc Dọn dẹp 🧹 để tự động hóa quán khi đông khách!
               </div>
             ) : (
               <div className="space-y-2.5">
                 {staff.map((member) => {
                   const upgradeCost = getStaffUpgradeCost(member);
+                  const def = STAFF_CATALOG[member.role];
                   return (
                     <div
                       key={member.id}
@@ -143,14 +148,14 @@ export function StaffModal({ onClose }: StaffModalProps) {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-[#231C16]">
-                            {member.name}
+                            {def.emoji} {member.name}
                           </span>
                           <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-[#92400E]">
-                            Cấp {member.level}/3
+                            Cấp {member.level}/5
                           </span>
                         </div>
                         <div className="mt-0.5 font-mono-num text-xs text-[#65594C]">
-                          Lương cuối ngày: {formatVND(member.dailySalary)}
+                          {def.roleBadge} · Lương cuối ngày: {formatVND(member.dailySalary)}
                         </div>
                       </div>
 

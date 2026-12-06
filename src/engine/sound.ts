@@ -6,6 +6,7 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private lastAboutToBurnAt = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -111,6 +112,99 @@ class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.15);
+  }
+
+  /** Sharp sizzle + double beep warning when pork is about to burn (80–99%), with cooldown */
+  public playAboutToBurnWarning() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (perfNow - this.lastAboutToBurnAt < 1400) return;
+    this.lastAboutToBurnAt = perfNow;
+
+    const now = ctx.currentTime;
+    // Two brisk high-pitch alert pips
+    [980, 1180].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      const t = now + idx * 0.09;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.055, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.075);
+    });
+
+    // Harsh sizzle hiss
+    const dur = 0.22;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.85;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(3200, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.08, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur);
+  }
+
+  /** Crisp fizzy soda can pop + ice glass clink when grabbing a cold drink */
+  public playDrinkOpen() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Ice clinks
+    [1760, 2349].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + idx * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.07, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+
+    // Fizzy hiss
+    const dur = 0.16;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(5200, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.09, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + dur);
   }
 
   /** Low warning buzz when pork burns (>85%) */

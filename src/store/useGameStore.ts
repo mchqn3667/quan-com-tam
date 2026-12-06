@@ -53,6 +53,10 @@ import {
   CUSTOMER_PERSONAS,
   CustomerGroup,
   CustomerPersona,
+  DRINK_CATALOG,
+  DRINK_IDS,
+  DrinkId,
+  DrinkInventoryMap,
   ECONOMY_CONFIG,
   GridFixture,
   INITIAL_SHOP_LAYOUT,
@@ -71,6 +75,7 @@ import {
   generateMorningMarketPrices,
   generateRandomOrder,
   getActivePeakPeriod,
+  getStarterDrinkInventory,
   getStarterInventory,
 } from '../data/menu';
 import {
@@ -83,15 +88,18 @@ import {
   validateLayout,
 } from '../engine/pathfinding';
 import {
+  LegacyStaffRole,
   ReadyPlateOrder,
   STAFF_CATALOG,
+  StaffLevel,
   StaffMemberEntity,
-  StaffRole,
   buildStaffWaypoints,
+  clampStaffLevel,
   computeCashierTurnoverMultiplier,
   computeTotalDailyPayroll,
   getStaffHomePositions,
   getStaffUpgradeCost,
+  normalizeStaffRole,
 } from '../engine/staffAI';
 import { soundEngine } from '../engine/sound';
 import {
@@ -121,6 +129,8 @@ export interface GrillSlot {
   x: number;
   y: number;
   status: GrillStatus;
+  /** True when pork crosses 80% threshold before charring at 100% */
+  isAboutToBurn?: boolean;
   /** 0..100 continuous progress mutated in-place by 60fps loop */
   progress: number;
   /** Visual squash/stretch pop pulse (0..1) mutated by 60fps loop */
@@ -148,8 +158,10 @@ export interface CustomerEntity {
   eatTimer: number;
   walkPhase: number;
   orderItems: MenuItemId[];
+  orderedDrink: DrinkId | null;
   orderNote: string;
   servedItems: MenuItemId[] | null;
+  servedDrink?: DrinkId | null;
   angry: boolean;
 }
 
@@ -251,6 +263,7 @@ export interface GameStoreState {
 
   // Phase 3: Morning Market & Inventory
   inventory: InventoryMap;
+  drinkInventory: DrinkInventoryMap;
   marketPrices: MarketPriceMap;
 
   // Phase 3: AI Staff, Daily Events & Customer Groups
@@ -278,7 +291,9 @@ export interface GameStoreState {
   // Kitchen & Prep station
   warmingTrayCount: number;
   selectedCustomerId: string | null;
+  lockedOrderId: string | null;
   plateDraft: MenuItemId[];
+  drinkDraft: DrinkId | null;
   feedback: FeedbackNotice | null;
 
   // Dynamic entities & VFX
@@ -323,7 +338,9 @@ export interface GameStoreState {
   buyBrandUpgrade: (upgradeId: BrandUpgradeId) => void;
   buyIngredient: (id: IngredientId, quantity: number) => void;
   quickRestockRecommended: () => void;
-  hireStaff: (role: StaffRole) => void;
+  buyDrink: (id: DrinkId, quantity: number) => void;
+  quickRestockDrinks: () => void;
+  hireStaff: (role: LegacyStaffRole) => void;
   fireStaff: (staffId: string) => void;
   upgradeStaff: (staffId: string) => void;
 
@@ -342,6 +359,7 @@ export interface GameStoreState {
   selectCustomer: (customerId: string | null) => void;
   selectNextWaitingCustomer: () => void;
   togglePlateItem: (itemId: MenuItemId) => void;
+  toggleDrinkItem: (drinkId: DrinkId) => void;
   quickAssembleSelectedOrder: () => void;
   resetPlateDraft: () => void;
   serveSelectedCustomer: () => void;
@@ -467,6 +485,7 @@ function deriveShopLayout(
           x: slotCoords[i].x,
           y: slotCoords[i].y,
           status: 'empty',
+          isAboutToBurn: false,
           progress: 0,
           pulse: 0,
         });
@@ -555,10 +574,89 @@ export function getWarmingTrayCapacity(
   return tierBase + upgradeExtra + cabinetExtra;
 }
 
+export function getDrinkFridgeCapacity(furniture?: PlacedFurnitureItem[]): number {
+  const extra = furniture ? computeShopEffects(furniture).extraDrinkCapacity : 0;
+  return ECONOMY_CONFIG.baseDrinkFridgeCapacity + extra;
+}
+
 function getPatienceTier(ratio: number): PatienceTier {
   if (ratio >= 0.55) return 'green';
   if (ratio >= 0.25) return 'yellow';
   return 'red';
+}
+
+function computeServeRewards(params: {
+  state: GameStoreState;
+  customer: CustomerEntity;
+  draft: MenuItemId[];
+  usedDrink: DrinkId | null;
+  currentReputation: number;
+}) {
+  const { state, customer, draft, usedDrink, currentReputation } = params;
+  const usesPork = draft.includes('suon');
+  const branchDef = BRANCHES[state.activeBranchId];
+  const platePrice =
+    Math.round((calculateOrderPrice(draft) * branchDef.priceMultiplier) / 1000) * 1000;
+
+  const hasWantedDrink = Boolean(
+    customer.orderedDrink && usedDrink && usedDrink === customer.orderedDrink,
+  );
+  const missingWantedDrink = Boolean(
+    customer.orderedDrink && (!usedDrink || usedDrink !== customer.orderedDrink),
+  );
+  const drinkPrice = hasWantedDrink && usedDrink ? DRINK_CATALOG[usedDrink].price : 0;
+  const orderPrice = platePrice + drinkPrice;
+
+  const patienceRatio = customer.patience / customer.maxPatience;
+  const table = state.tables.find((t) => t.id === customer.tableId);
+  const effects = state.shopEffects;
+  const mkt = state.marketingEffects;
+
+  const speedTipRate =
+    (patienceRatio >= 0.55 ? 0.15 : patienceRatio >= 0.25 ? 0.1 : 0.05) +
+    effects.altarTipRateBonus;
+  let tipRaw = orderPrice * speedTipRate;
+  if (usesPork) tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
+  if (hasWantedDrink) tipRaw *= 1.2;
+  if (missingWantedDrink) tipRaw *= 0.75;
+  if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
+  if (effects.ambianceTipBonus > 0) tipRaw *= 1 + effects.ambianceTipBonus;
+  if (mkt.tipMultiplierBonus > 0) tipRaw *= 1 + mkt.tipMultiplierBonus;
+  if (table?.variant === 'table_vintage') tipRaw *= 1.15;
+
+  const tip = Math.max(
+    missingWantedDrink ? 1_000 : usesPork ? 3_000 : 1_000,
+    Math.round(tipRaw / 1000) * 1000,
+  );
+
+  const repBaseGain =
+    customer.group === 'reviewer'
+      ? 0.4
+      : patienceRatio >= 0.55
+        ? 0.14
+        : patienceRatio >= 0.25
+          ? 0.09
+          : 0.05;
+  let repGain = state.upgrades.includes('golden_cabinet') ? repBaseGain * 1.25 : repBaseGain;
+  if (mkt.reputationGainBonus > 0 && customer.group !== 'reviewer') {
+    repGain *= 1 + mkt.reputationGainBonus;
+  }
+  const nextRep = Math.min(
+    ECONOMY_CONFIG.maxReputation,
+    Number((currentReputation + repGain).toFixed(2)),
+  );
+
+  return {
+    orderPrice,
+    platePrice,
+    drinkPrice,
+    tip,
+    nextRep,
+    usesPork,
+    hasWantedDrink,
+    missingWantedDrink,
+    table,
+  };
 }
 
 function pushFloatingText(
@@ -782,6 +880,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   ),
 
   inventory: getStarterInventory(),
+  drinkInventory: getStarterDrinkInventory(),
   marketPrices: generateMorningMarketPrices(1.0),
 
   staff: [],
@@ -809,7 +908,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   warmingTrayCount: 1,
   selectedCustomerId: null,
+  lockedOrderId: null,
   plateDraft: ['com'],
+  drinkDraft: null,
   feedback: null,
 
   customers: [],
@@ -876,6 +977,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         'xom_chieu',
       ),
       inventory: getStarterInventory(),
+      drinkInventory: getStarterDrinkInventory(),
       marketPrices: generateMorningMarketPrices(1.0),
       staff: [],
       readyPlates: [],
@@ -900,7 +1002,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       peakLabel: null,
       warmingTrayCount: 1,
       selectedCustomerId: null,
+      lockedOrderId: null,
       plateDraft: ['com'],
+      drinkDraft: null,
       customers: [],
       floatingTexts: [],
       particles: [],
@@ -1039,6 +1143,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       marketingEffects: marketing,
       specialComboChance: nextSpecialCombo,
       inventory: { ...saveData.inventory },
+      drinkInventory: { ...(saveData.drinkInventory ?? getStarterDrinkInventory()) },
       marketPrices: { ...saveData.marketPrices },
       staff: positionedStaff,
       readyPlates: [],
@@ -1064,7 +1169,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       peakLabel: null,
       warmingTrayCount: Math.min(maxCap, 1),
       selectedCustomerId: null,
+      lockedOrderId: null,
       plateDraft: ['com'],
+      drinkDraft: null,
       customers: [],
       floatingTexts: [],
       particles: [],
@@ -2133,9 +2240,123 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  hireStaff: (role) => {
+  buyDrink: (id, quantity) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP' || quantity <= 0) return;
+    const def = DRINK_CATALOG[id];
+    const maxCap = getDrinkFridgeCapacity(state.furniture);
+    const currentTotal = DRINK_IDS.reduce(
+      (sum, key) => sum + state.drinkInventory[key],
+      0,
+    );
+    const roomLeft = Math.max(0, maxCap - currentTotal);
+    if (roomLeft <= 0) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Tủ lạnh nước ngọt đã đầy (${currentTotal}/${maxCap} chai/ly)! Hãy mua thêm Tủ lạnh trong Build Mode để tăng sức chứa.`,
+        },
+      });
+      return;
+    }
+
+    const actualQty = Math.min(quantity, roomLeft);
+    const totalCost = def.wholesaleCost * actualQty;
+    if (state.cash < totalCost) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Không đủ tiền nhập ${actualQty} ${def.name} (${formatVND(totalCost)}).`,
+        },
+      });
+      return;
+    }
+
+    soundEngine.playDrinkOpen();
+    set({
+      cash: state.cash - totalCost,
+      drinkInventory: {
+        ...state.drinkInventory,
+        [id]: state.drinkInventory[id] + actualQty,
+      },
+      dayStats: {
+        ...state.dayStats,
+        ingredientCost: state.dayStats.ingredientCost + totalCost,
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nhập ${actualQty} ${def.name} vào tủ lạnh (-${formatVND(totalCost)}).`,
+      },
+    });
+  },
+
+  quickRestockDrinks: () => {
     const state = get();
     if (state.phase !== 'MORNING_PREP') return;
+    const maxCap = getDrinkFridgeCapacity(state.furniture);
+    const perDrinkTarget = Math.max(8, Math.floor(maxCap / DRINK_IDS.length));
+    let currentTotal = DRINK_IDS.reduce(
+      (sum, key) => sum + state.drinkInventory[key],
+      0,
+    );
+    let remainingCash = state.cash;
+    let totalSpent = 0;
+    const nextDrinks = { ...state.drinkInventory };
+
+    for (const dId of DRINK_IDS) {
+      if (currentTotal >= maxCap) break;
+      const def = DRINK_CATALOG[dId];
+      const need = Math.min(
+        Math.max(0, perDrinkTarget - nextDrinks[dId]),
+        maxCap - currentTotal,
+      );
+      if (need <= 0) continue;
+      const canBuy = Math.min(need, Math.floor(remainingCash / def.wholesaleCost));
+      if (canBuy <= 0) continue;
+      const cost = canBuy * def.wholesaleCost;
+      nextDrinks[dId] += canBuy;
+      currentTotal += canBuy;
+      remainingCash -= cost;
+      totalSpent += cost;
+    }
+
+    if (totalSpent === 0) {
+      soundEngine.playPop(360);
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: `Tủ lạnh nước ngọt đã đủ trữ lượng (${currentTotal}/${maxCap}) hoặc hết vốn nhập thêm.`,
+        },
+      });
+      return;
+    }
+
+    soundEngine.playDrinkOpen();
+    set({
+      cash: remainingCash,
+      drinkInventory: nextDrinks,
+      dayStats: {
+        ...state.dayStats,
+        ingredientCost: state.dayStats.ingredientCost + totalSpent,
+      },
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã nhập đầy tủ nước ngọt (${currentTotal}/${maxCap} chai/ly · -${formatVND(totalSpent)}).`,
+      },
+    });
+  },
+
+  hireStaff: (rawRole) => {
+    const state = get();
+    if (state.phase !== 'MORNING_PREP') return;
+    const role = normalizeStaffRole(rawRole);
     const tierInfo = getExpansionTier(state.expansionLevel);
     if (state.staff.length >= tierInfo.maxStaff) {
       soundEngine.playError();
@@ -2165,6 +2386,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cleaningTableId: null,
       carryingOrderId: null,
       carryingItems: null,
+      carryingDrink: null,
+      workProgress: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.3,
@@ -2231,7 +2454,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     const nextStaff = state.staff.map((s, i) =>
-      i === idx ? { ...s, level: (s.level + 1) as 1 | 2 | 3 } : s,
+      i === idx ? { ...s, level: clampStaffLevel(s.level + 1) as StaffLevel } : s,
     );
     soundEngine.playUpgradeOrSummary();
     set({
@@ -2583,6 +2806,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       target.status = 'empty';
+      target.isAboutToBurn = false;
       target.progress = 0;
       target.pulse = 1;
       soundEngine.playPickUpPork();
@@ -2614,6 +2838,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     if (target.status === 'burnt') {
       target.status = 'empty';
+      target.isAboutToBurn = false;
       target.progress = 0;
       target.pulse = 1;
       soundEngine.playTrash();
@@ -2642,7 +2867,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (burntCount === 0) return;
 
     const nextGrills = state.grills.map((g) =>
-      g.status === 'burnt' ? { ...g, status: 'empty' as GrillStatus, progress: 0, pulse: 1 } : g,
+      g.status === 'burnt'
+        ? { ...g, status: 'empty' as GrillStatus, isAboutToBurn: false, progress: 0, pulse: 1 }
+        : g,
     );
     soundEngine.playTrash();
     const trash = state.fixtures.find((f) => f.type === 'trash');
@@ -2777,6 +3004,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (nextTray >= maxCap) break;
       const target = nextGrills[idx];
       target.status = 'empty';
+      target.isAboutToBurn = false;
       target.progress = 0;
       target.pulse = 1;
       nextTray += 1;
@@ -2869,7 +3097,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   selectCustomer: (customerId) => {
     const state = get();
     if (!customerId) {
-      set({ selectedCustomerId: null, plateDraft: ['com'] });
+      set({
+        selectedCustomerId: null,
+        lockedOrderId: null,
+        plateDraft: ['com'],
+        drinkDraft: null,
+      });
       return;
     }
     const customer = state.customers.find(
@@ -2880,7 +3113,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     soundEngine.playPop(540);
     set({
       selectedCustomerId: customer.id,
+      lockedOrderId: customer.id,
       plateDraft: ['com'],
+      drinkDraft: null,
     });
   },
 
@@ -2888,7 +3123,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const state = get();
     const seated = state.customers.filter((c) => c.status === 'seated' && !c.inDelivery);
     if (seated.length === 0) {
-      set({ selectedCustomerId: null, plateDraft: ['com'] });
+      set({
+        selectedCustomerId: null,
+        lockedOrderId: null,
+        plateDraft: ['com'],
+        drinkDraft: null,
+      });
       return;
     }
     const currentIdx = seated.findIndex((c) => c.id === state.selectedCustomerId);
@@ -2896,7 +3136,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     soundEngine.playPop(540);
     set({
       selectedCustomerId: nextCustomer.id,
+      lockedOrderId: nextCustomer.id,
       plateDraft: ['com'],
+      drinkDraft: null,
     });
   },
 
@@ -2939,18 +3181,77 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const plateMatchesOrder = Boolean(
       selectedCust &&
         selectedCust.orderItems.length === nextDraft.length &&
-        selectedCust.orderItems.every((id) => nextDraft.includes(id)),
+        selectedCust.orderItems.every((id) => nextDraft.includes(id)) &&
+        (!selectedCust.orderedDrink || state.drinkDraft === selectedCust.orderedDrink),
     );
     const shouldAdvanceTutorial =
       state.tutorialActive && state.tutorialStep === 3 && plateMatchesOrder;
 
     set({
+      lockedOrderId: state.selectedCustomerId,
       plateDraft: nextDraft,
       tutorialFlags: plateMatchesOrder
         ? { ...state.tutorialFlags, assembledPlate: true }
         : state.tutorialFlags,
       tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
       mobileTab: shouldAdvanceTutorial ? 'prep' : state.mobileTab,
+    });
+  },
+
+  toggleDrinkItem: (drinkId) => {
+    const state = get();
+    if (state.phase !== 'PLAYING') return;
+    if (!state.selectedCustomerId) {
+      soundEngine.playPop(300);
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'info',
+          message: 'Hãy chọn khách đang đợi trước khi lấy nước ngọt.',
+        },
+      });
+      return;
+    }
+
+    const isDeselecting = state.drinkDraft === drinkId;
+    if (!isDeselecting && state.drinkInventory[drinkId] <= 0) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Tủ lạnh đã hết ${DRINK_CATALOG[drinkId].name}! Vẫn có thể giao cơm nhưng mất phần tiền nước.`,
+        },
+      });
+      return;
+    }
+
+    if (isDeselecting) {
+      soundEngine.playPop(360);
+    } else {
+      soundEngine.playDrinkOpen();
+    }
+
+    const nextDrink = isDeselecting ? null : drinkId;
+    const selectedCust = state.customers.find(
+      (c) => c.id === state.selectedCustomerId && c.status === 'seated',
+    );
+    const orderMatches = Boolean(
+      selectedCust &&
+        selectedCust.orderItems.length === state.plateDraft.length &&
+        selectedCust.orderItems.every((id) => state.plateDraft.includes(id)) &&
+        (!selectedCust.orderedDrink || nextDrink === selectedCust.orderedDrink),
+    );
+    const shouldAdvanceTutorial =
+      state.tutorialActive && state.tutorialStep === 3 && orderMatches;
+
+    set({
+      lockedOrderId: state.selectedCustomerId,
+      drinkDraft: nextDrink,
+      tutorialFlags: orderMatches
+        ? { ...state.tutorialFlags, assembledPlate: true }
+        : state.tutorialFlags,
+      tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
     });
   },
 
@@ -2975,23 +3276,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    soundEngine.playPop(640);
+    const autoDrink =
+      customer.orderedDrink && state.drinkInventory[customer.orderedDrink] > 0
+        ? customer.orderedDrink
+        : null;
+
+    if (autoDrink) {
+      soundEngine.playDrinkOpen();
+    } else {
+      soundEngine.playPop(640);
+    }
     const shouldAdvanceTutorial = state.tutorialActive && state.tutorialStep === 3;
     set({
+      lockedOrderId: customer.id,
       plateDraft: [...customer.orderItems],
+      drinkDraft: autoDrink,
       tutorialFlags: { ...state.tutorialFlags, assembledPlate: true },
       tutorialStep: shouldAdvanceTutorial ? 4 : state.tutorialStep,
       feedback: {
         id: nextFeedbackId++,
         tone: 'info',
-        message: 'Tủ kính Topping Đôi đã lắp nhanh đúng món! Bấm Enter để giao.',
+        message: 'Tủ kính Topping Đôi đã lắp nhanh đúng món! Bấm Giao dĩa ngay.',
       },
     });
   },
 
   resetPlateDraft: () => {
     soundEngine.playPop(340);
-    set({ plateDraft: ['com'] });
+    set({
+      plateDraft: ['com'],
+      drinkDraft: null,
+      lockedOrderId: null,
+      selectedCustomerId: null,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'info',
+        message: 'Đã bỏ dĩa và mở khóa chọn đơn.',
+      },
+    });
   },
 
   serveSelectedCustomer: () => {
@@ -3089,6 +3411,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
+    // Deduct drink stock only if player selected a drink and fridge has it
+    const rawDrink = state.drinkDraft;
+    const usedDrink: DrinkId | null =
+      rawDrink && state.drinkInventory[rawDrink] > 0 ? rawDrink : null;
+    const nextDrinks =
+      usedDrink !== null
+        ? {
+            ...state.drinkInventory,
+            [usedDrink]: Math.max(0, state.drinkInventory[usedDrink] - 1),
+          }
+        : state.drinkInventory;
+
     // Check if an IDLE Waiter AI can carry the assembled plate via A* to the table/takeout
     const idleWaiterIdx = state.staff.findIndex(
       (s) => s.role === 'waiter' && s.fsmState === 'IDLE',
@@ -3113,6 +3447,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               cleaningTableId: null,
               carryingOrderId: customer.id,
               carryingItems: [...draft],
+              carryingDrink: usedDrink,
+              workProgress: 0,
               path: deliveryPath,
               pathIndex: 0,
             }
@@ -3128,11 +3464,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({
         cash: state.cash - emergencySpend,
         inventory: nextInv,
+        drinkInventory: nextDrinks,
         warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
         customers: nextCustomers,
         staff: nextStaff,
         selectedCustomerId: nextWaiting ? nextWaiting.id : null,
+        lockedOrderId: null,
         plateDraft: ['com'],
+        drinkDraft: null,
         tutorialFlags: { ...state.tutorialFlags, servedCustomer: true },
         tutorialStep: shouldAdvanceTutorial ? 5 : state.tutorialStep,
         dayStats:
@@ -3167,6 +3506,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           id: `plate-${nextEntityId++}`,
           customerId: customer.id,
           items: [...draft],
+          drink: usedDrink,
           assignedWaiterId: null,
         },
       ];
@@ -3175,11 +3515,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({
         cash: state.cash - emergencySpend,
         inventory: nextInv,
+        drinkInventory: nextDrinks,
         warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
         customers: nextCustomers,
         readyPlates: nextReadyPlates,
         selectedCustomerId: nextWaiting ? nextWaiting.id : null,
+        lockedOrderId: null,
         plateDraft: ['com'],
+        drinkDraft: null,
         dayStats:
           emergencySpend > 0
             ? {
@@ -3197,43 +3540,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     // Instant manual delivery when no idle Waiter AI is available
-    const branchDef = BRANCHES[state.activeBranchId];
-    const orderPrice =
-      Math.round((calculateOrderPrice(draft) * branchDef.priceMultiplier) / 1000) * 1000;
-    const patienceRatio = customer.patience / customer.maxPatience;
-    const table = state.tables.find((t) => t.id === customer.tableId);
-    const effects = state.shopEffects;
-    const mkt = state.marketingEffects;
-
-    const speedTipRate =
-      (patienceRatio >= 0.55 ? 0.15 : patienceRatio >= 0.25 ? 0.1 : 0.05) +
-      effects.altarTipRateBonus;
-    let tipRaw = orderPrice * speedTipRate;
-    if (usesPork) tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
-    if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
-    if (effects.ambianceTipBonus > 0) tipRaw *= 1 + effects.ambianceTipBonus;
-    if (mkt.tipMultiplierBonus > 0) tipRaw *= 1 + mkt.tipMultiplierBonus;
-    if (table?.variant === 'table_vintage') tipRaw *= 1.15;
-    const tip = Math.max(usesPork ? 3_000 : 1_000, Math.round(tipRaw / 1000) * 1000);
-
-    const repBaseGain =
-      customer.group === 'reviewer'
-        ? 0.4
-        : patienceRatio >= 0.55
-          ? 0.14
-          : patienceRatio >= 0.25
-            ? 0.09
-            : 0.05;
-    let repGain = state.upgrades.includes('golden_cabinet')
-      ? repBaseGain * 1.25
-      : repBaseGain;
-    if (mkt.reputationGainBonus > 0 && customer.group !== 'reviewer') {
-      repGain *= 1 + mkt.reputationGainBonus;
-    }
-    const nextRep = Math.min(
-      ECONOMY_CONFIG.maxReputation,
-      Number((state.reputation + repGain).toFixed(2)),
-    );
+    const rewards = computeServeRewards({
+      state,
+      customer,
+      draft,
+      usedDrink,
+      currentReputation: state.reputation,
+    });
+    const { orderPrice, tip, nextRep, hasWantedDrink, missingWantedDrink, table } =
+      rewards;
 
     const nextCustomers = state.customers.map((c, idx) =>
       idx === custIndex
@@ -3242,6 +3557,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             status: (c.isTakeout ? 'leaving' : 'eating') as CustomerStatus,
             eatTimer: c.isTakeout ? 0 : state.tutorialActive && state.day === 1 ? 1.5 : 4.5,
             servedItems: [...draft],
+            servedDrink: hasWantedDrink ? usedDrink : null,
             path: c.isTakeout
               ? buildCustomerWaypoints(
                   state.pathGrid,
@@ -3294,9 +3610,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       '#6EE7B7',
       customer.group === 'reviewer'
         ? 'Review 5★! +0.4★ (+30% khách mai)'
-        : usesPork
-          ? `Tip x1.2 (+${formatVND(tip)})`
-          : `Tip +${formatVND(tip)}`,
+        : hasWantedDrink
+          ? `Combo Nước +20% Tip (+${formatVND(tip)})`
+          : missingWantedDrink
+            ? `Thiếu nước (-tip) · +${formatVND(tip)}`
+            : usesPork
+              ? `Tip x1.2 (+${formatVND(tip)})`
+              : `Tip +${formatVND(tip)}`,
     );
 
     const nextWaiting = nextCustomers.find(
@@ -3315,10 +3635,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       cash: state.cash + orderPrice + tip - emergencySpend,
       reputation: nextRep,
       inventory: nextInv,
+      drinkInventory: nextDrinks,
       warmingTrayCount: usesPork ? state.warmingTrayCount - 1 : state.warmingTrayCount,
       customers: nextCustomers,
       selectedCustomerId: nextWaiting ? nextWaiting.id : null,
+      lockedOrderId: null,
       plateDraft: ['com'],
+      drinkDraft: null,
       specialComboChance: nextSpecialCombo,
       nextDayReviewerBoost:
         customer.group === 'reviewer' ? 0.3 : state.nextDayReviewerBoost,
@@ -3334,11 +3657,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
       feedback: {
         id: nextFeedbackId++,
-        tone: 'success',
+        tone: missingWantedDrink ? 'warning' : 'success',
         message:
           customer.group === 'reviewer'
             ? `Phục vụ chuẩn Food Reviewer! +0.4★ danh tiếng & +30% khách ngày mai!`
-            : `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip ${formatVND(tip)}.`,
+            : missingWantedDrink && customer.orderedDrink
+              ? `Đã giao cơm cho ${customer.persona.name}, nhưng thiếu ${DRINK_CATALOG[customer.orderedDrink].name} nên giảm nhẹ tip!`
+              : `Giao chuẩn đơn ${customer.persona.name}! Thu ${formatVND(orderPrice)} + Tip ${formatVND(tip)}.`,
       },
     });
   },
@@ -3391,6 +3716,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const resetGrills = state.grills.map((g) => ({
       ...g,
       status: 'empty' as GrillStatus,
+      isAboutToBurn: false,
       progress: 0,
       pulse: 0,
     }));
@@ -3446,7 +3772,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       floatingTexts: [],
       particles: [],
       selectedCustomerId: null,
+      lockedOrderId: null,
       plateDraft: ['com'],
+      drinkDraft: null,
       spawnTimer: 1.5,
       cameraShake: 0,
       hitstopTimer: 0,
@@ -3507,6 +3835,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let tablesMutated = false;
     let readyPlatesMutated = false;
     let nextSelectedId = state.selectedCustomerId;
+    let nextLockedId = state.lockedOrderId;
+    let resetDraftOnLeave = false;
+    let leaveFeedbackMsg: string | null = null;
     let nextReputation = state.reputation;
     let dayStatsMutated = false;
     const nextDayStats = { ...state.dayStats };
@@ -3515,6 +3846,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let nextTrayCount = state.warmingTrayCount;
     let nextInventory = state.inventory;
     let inventoryMutated = false;
+    let nextDrinkInventory = state.drinkInventory;
+    let drinkInventoryMutated = false;
 
     // 1. Advance Game Clock & check Power Outage window
     if (state.gameMinutes < ECONOMY_CONFIG.dayEndMinute) {
@@ -3546,8 +3879,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
-    // 2. Update Charcoal Grill Slots + Assistant Chef AI
+    // 2. Update Charcoal Grill Slots + About-To-Burn Warning (80-99%) + Staff AI
     const goldenWindow = getGoldenWindow(state.upgrades);
+    const aboutToBurnThreshold = state.upgrades.includes('honey_marinade')
+      ? ECONOMY_CONFIG.grillZones.honeyAboutToBurnStart
+      : ECONOMY_CONFIG.grillZones.defaultAboutToBurnStart;
     const isTutorialProtection = state.tutorialActive && state.day === 1;
     let tutorialStepOverride = state.tutorialStep;
     const cookRate =
@@ -3559,26 +3895,39 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (grill.pulse > 0) {
         grill.pulse = Math.max(0, grill.pulse - rawDt * 4.5);
       }
-      if (grill.status === 'empty') continue;
+      if (grill.status === 'empty') {
+        grill.isAboutToBurn = false;
+        continue;
+      }
 
-      if (Math.random() < rawDt * (grill.status === 'burnt' ? 11 : 4.2)) {
+      const smokeFrequency =
+        grill.status === 'burnt' ? 11 : grill.isAboutToBurn ? 9.5 : 4.2;
+      if (Math.random() < rawDt * smokeFrequency) {
+        const smokeColor =
+          grill.status === 'burnt'
+            ? '#3F3A36'
+            : grill.isAboutToBurn
+              ? Math.random() < 0.55
+                ? '#EA580C'
+                : '#57534E'
+              : '#F3ECE2';
         spawnParticleBurst(
           state.particles,
           grill.x + 0.5,
           grill.y + 0.4,
           'smoke',
-          1,
-          grill.status === 'burnt' ? '#3F3A36' : '#F3ECE2',
+          grill.isAboutToBurn ? 2 : 1,
+          smokeColor,
         );
       }
-      if (Math.random() < rawDt * 2.5) {
+      if (Math.random() < rawDt * (grill.isAboutToBurn ? 4.5 : 2.5)) {
         spawnParticleBurst(state.particles, grill.x + 0.5, grill.y + 0.6, 'spark', 1, '#FB923C');
       }
 
       if (grill.progress < 100) {
         if (isTutorialProtection && grill.progress >= goldenWindow.start) {
           grill.progress = Math.min(
-            goldenWindow.end - 1,
+            aboutToBurnThreshold - 2,
             grill.progress + dt * cookRate * 0.25,
           );
         } else {
@@ -3587,12 +3936,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       const prevStatus = grill.status;
-      if (grill.progress > goldenWindow.end) {
+      const prevAboutToBurn = Boolean(grill.isAboutToBurn);
+      if (grill.progress >= 100) {
         grill.status = 'burnt';
+        grill.isAboutToBurn = false;
       } else if (grill.progress >= goldenWindow.start) {
         grill.status = 'golden';
+        grill.isAboutToBurn = grill.progress >= aboutToBurnThreshold;
       } else {
         grill.status = 'raw';
+        grill.isAboutToBurn = false;
+      }
+
+      if (grill.isAboutToBurn && !prevAboutToBurn) {
+        grill.pulse = 1;
+        needsReactSync = true;
+        soundEngine.playAboutToBurnWarning();
+        pushFloatingText(
+          state.floatingTexts,
+          '🔥 Sắp cháy!',
+          grill.x + 0.5,
+          grill.y + 0.05,
+          '#FB923C',
+        );
       }
 
       if (grill.status !== prevStatus) {
@@ -3640,20 +4006,62 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       y: Math.min(state.gridHeight - 1, Math.floor(exitY)),
     };
 
-    for (const member of state.staff) {
-      if (member.role === 'assistant_chef') {
-        member.actionCooldown -= dt;
-        if (member.actionCooldown > 0) continue;
-        member.actionCooldown = Math.max(0.45, 1.35 - (member.level - 1) * 0.4);
+    const hasJanitor = state.staff.some(
+      (s) => normalizeStaffRole(s.role) === 'janitor',
+    );
 
-        // Pick up pork in golden sweet spot (65-75%, slightly wider safety net at Lv2-3)
-        const minPick = member.level >= 2 ? 62 : 65;
-        const maxPick = member.level >= 2 ? 80 : 75;
-        const goldenSlot = state.grills.find(
-          (g) => g.status === 'golden' && g.progress >= minPick && g.progress <= maxPick,
+    const moveStaffAlongPath = (
+      member: StaffMemberEntity,
+      stepSpeed: number,
+      animRate: number,
+    ): boolean => {
+      const wp = member.path[member.pathIndex];
+      if (!wp) {
+        member.workProgress = 0;
+        return true;
+      }
+      const dx = wp.x - member.x;
+      const dy = wp.y - member.y;
+      const dist = Math.hypot(dx, dy);
+      member.walkPhase += dt * animRate;
+      if (dist <= stepSpeed) {
+        member.x = wp.x;
+        member.y = wp.y;
+        member.pathIndex += 1;
+      } else {
+        member.x += (dx / dist) * stepSpeed;
+        member.y += (dy / dist) * stepSpeed;
+      }
+      member.workProgress =
+        member.path.length > 0
+          ? Math.min(1, member.pathIndex / member.path.length)
+          : 0;
+      return false;
+    };
+
+    for (const member of state.staff) {
+      const role = normalizeStaffRole(member.role);
+
+      if (role === 'assistant_chef') {
+        const chefCycle = Math.max(0.32, 1.35 - (member.level - 1) * 0.24);
+        member.actionCooldown -= dt;
+        member.workProgress = Math.max(
+          0,
+          Math.min(1, 1 - member.actionCooldown / chefCycle),
         );
+        if (member.actionCooldown > 0) continue;
+        member.actionCooldown = chefCycle;
+        member.workProgress = 0;
+
+        // Prioritize picking chops that are about to burn, then golden sweet-spot chops
+        const minPick = member.level >= 3 ? 58 : member.level >= 2 ? 62 : 65;
+        const goldenSlot =
+          state.grills.find((g) => g.isAboutToBurn && g.status === 'golden') ??
+          state.grills.find((g) => g.status === 'golden' && g.progress >= minPick);
+
         if (goldenSlot && nextTrayCount < maxTrayCap) {
           goldenSlot.status = 'empty';
+          goldenSlot.isAboutToBurn = false;
           goldenSlot.progress = 0;
           goldenSlot.pulse = 1;
           nextTrayCount += 1;
@@ -3668,7 +4076,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           );
           pushFloatingText(
             state.floatingTexts,
-            'Phụ bếp gắp!',
+            'Đầu bếp gắp!',
             goldenSlot.x + 0.5,
             goldenSlot.y + 0.1,
             '#FDE68A',
@@ -3686,6 +4094,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }
           nextInventory.suon -= 1;
           emptySlot.status = 'raw';
+          emptySlot.isAboutToBurn = false;
           emptySlot.progress = 0;
           emptySlot.pulse = 1;
           soundEngine.playSizzle('normal');
@@ -3699,26 +4108,84 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           );
           needsReactSync = true;
         }
-      } else if (member.role === 'waiter') {
-        const waiterSpeed = dt * (4.3 + (member.level - 1) * 0.85);
+      } else if (role === 'janitor') {
+        const janitorSpeed = dt * (4.4 + (member.level - 1) * 0.8);
 
-        const moveWaiterStep = (animRate: number): boolean => {
-          const wp = member.path[member.pathIndex];
-          if (!wp) return true;
-          const dx = wp.x - member.x;
-          const dy = wp.y - member.y;
-          const dist = Math.hypot(dx, dy);
-          member.walkPhase += dt * animRate;
-          if (dist <= waiterSpeed) {
-            member.x = wp.x;
-            member.y = wp.y;
-            member.pathIndex += 1;
-          } else {
-            member.x += (dx / dist) * waiterSpeed;
-            member.y += (dy / dist) * waiterSpeed;
+        if (member.fsmState === 'CLEAN_TABLE') {
+          if (moveStaffAlongPath(member, janitorSpeed, 14)) {
+            const targetTable = state.tables.find((t) => t.id === member.cleaningTableId);
+            if (targetTable && targetTable.hasDirtyDishes) {
+              targetTable.hasDirtyDishes = false;
+              tablesMutated = true;
+              const repBonus = 0.03 + (member.level - 1) * 0.01;
+              nextReputation = Math.min(
+                ECONOMY_CONFIG.maxReputation,
+                Number((nextReputation + repBonus).toFixed(2)),
+              );
+              if (isTutorialProtection && tutorialStepOverride === 5) {
+                tutorialStepOverride = 6;
+              }
+              soundEngine.playCleanTable();
+              spawnParticleBurst(
+                state.particles,
+                targetTable.plateX,
+                targetTable.plateY,
+                'star',
+                9,
+                '#38BDF8',
+              );
+              pushFloatingText(
+                state.floatingTexts,
+                `Dọn sạch! +${repBonus.toFixed(2)}★`,
+                targetTable.plateX,
+                targetTable.plateY - 0.35,
+                '#38BDF8',
+              );
+            }
+            member.fsmState = 'IDLE';
+            member.cleaningTableId = null;
+            member.workProgress = 0;
+            member.path = buildStaffWaypoints(
+              state.pathGrid,
+              { x: member.x, y: member.y },
+              { x: member.homeX, y: member.homeY },
+            );
+            member.pathIndex = 0;
+            needsReactSync = true;
           }
-          return false;
-        };
+        } else {
+          const claimedTableIds = new Set(
+            state.staff
+              .filter(
+                (s) => s.fsmState === 'CLEAN_TABLE' && s.cleaningTableId,
+              )
+              .map((s) => s.cleaningTableId as string),
+          );
+          const dirtyTable = state.tables.find(
+            (t) => t.hasDirtyDishes && !claimedTableIds.has(t.id),
+          );
+          if (dirtyTable) {
+            member.fsmState = 'CLEAN_TABLE';
+            member.cleaningTableId = dirtyTable.id;
+            member.carryingOrderId = null;
+            member.carryingItems = null;
+            member.carryingDrink = null;
+            member.workProgress = 0;
+            member.path = buildStaffWaypoints(
+              state.pathGrid,
+              { x: member.x, y: member.y },
+              { x: dirtyTable.seatX, y: dirtyTable.seatY },
+            );
+            member.pathIndex = 0;
+            needsReactSync = true;
+            continue;
+          }
+
+          moveStaffAlongPath(member, janitorSpeed * 0.85, 10);
+        }
+      } else {
+        // role === 'waiter'
+        const waiterSpeed = dt * (4.1 + (member.level - 1) * 0.72);
 
         const assignQueuedPlateOrHome = () => {
           const nextPlateIdx = state.readyPlates.findIndex((p) =>
@@ -3733,6 +4200,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             member.cleaningTableId = null;
             member.carryingOrderId = nextPlate.customerId;
             member.carryingItems = [...nextPlate.items];
+            member.carryingDrink = nextPlate.drink ?? null;
+            member.workProgress = 0;
             member.path = buildStaffWaypoints(
               state.pathGrid,
               { x: member.x, y: member.y },
@@ -3745,6 +4214,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           member.cleaningTableId = null;
           member.carryingOrderId = null;
           member.carryingItems = null;
+          member.carryingDrink = null;
+          member.workProgress = 0;
           member.path = buildStaffWaypoints(
             state.pathGrid,
             { x: member.x, y: member.y },
@@ -3754,69 +4225,39 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         };
 
         if (member.fsmState === 'SERVE_ORDER') {
-          if (moveWaiterStep(13)) {
-            // Arrived at target customer! Complete order delivery
+          if (moveStaffAlongPath(member, waiterSpeed, 13)) {
             const custIdx = state.customers.findIndex(
               (c) => c.id === member.carryingOrderId,
             );
             if (custIdx !== -1 && member.carryingItems) {
               const cust = state.customers[custIdx];
               const draft = member.carryingItems;
-              const usesPork = draft.includes('suon');
-              const branchDef = BRANCHES[state.activeBranchId];
-              const orderPrice =
-                Math.round(
-                  (calculateOrderPrice(draft) * branchDef.priceMultiplier) / 1000,
-                ) * 1000;
-              const patienceRatio = cust.patience / cust.maxPatience;
-              const table = state.tables.find((t) => t.id === cust.tableId);
-
-              const speedTipRate =
-                (patienceRatio >= 0.55 ? 0.15 : patienceRatio >= 0.25 ? 0.1 : 0.05) +
-                state.shopEffects.altarTipRateBonus;
-              let tipRaw = orderPrice * speedTipRate;
-              if (usesPork) tipRaw *= ECONOMY_CONFIG.goldenTipMultiplier;
-              if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
-              if (state.shopEffects.ambianceTipBonus > 0) {
-                tipRaw *= 1 + state.shopEffects.ambianceTipBonus;
-              }
-              if (state.marketingEffects.tipMultiplierBonus > 0) {
-                tipRaw *= 1 + state.marketingEffects.tipMultiplierBonus;
-              }
-              if (table?.variant === 'table_vintage') tipRaw *= 1.15;
-              const tip = Math.max(
-                usesPork ? 3_000 : 1_000,
-                Math.round(tipRaw / 1000) * 1000,
-              );
-
-              const repBaseGain =
-                cust.group === 'reviewer'
-                  ? 0.4
-                  : patienceRatio >= 0.55
-                    ? 0.14
-                    : patienceRatio >= 0.25
-                      ? 0.09
-                      : 0.05;
-              let repGain = state.upgrades.includes('golden_cabinet')
-                ? repBaseGain * 1.25
-                : repBaseGain;
-              if (
-                state.marketingEffects.reputationGainBonus > 0 &&
-                cust.group !== 'reviewer'
-              ) {
-                repGain *= 1 + state.marketingEffects.reputationGainBonus;
-              }
-              nextReputation = Math.min(
-                ECONOMY_CONFIG.maxReputation,
-                Number((nextReputation + repGain).toFixed(2)),
-              );
+              const usedDrink = member.carryingDrink ?? null;
+              const rewards = computeServeRewards({
+                state,
+                customer: cust,
+                draft,
+                usedDrink,
+                currentReputation: nextReputation,
+              });
+              const {
+                orderPrice,
+                tip,
+                nextRep,
+                usesPork,
+                hasWantedDrink,
+                missingWantedDrink,
+                table,
+              } = rewards;
+              nextReputation = nextRep;
               if (cust.group === 'reviewer') {
                 nextReviewerBoost = 0.3;
               }
 
               cust.status = cust.isTakeout ? 'leaving' : 'eating';
-              cust.eatTimer = cust.isTakeout ? 0 : 4.5;
+              cust.eatTimer = cust.isTakeout ? 0 : isTutorialProtection ? 1.5 : 4.5;
               cust.servedItems = [...draft];
+              cust.servedDrink = hasWantedDrink ? usedDrink : null;
               cust.inDelivery = false;
               if (cust.isTakeout) {
                 cust.path = buildCustomerWaypoints(
@@ -3838,7 +4279,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 fx,
                 fy - 0.5,
                 '#6EE7B7',
-                cust.group === 'reviewer' ? 'Review 5★! +0.4★' : `Chạy bàn giao · Tip +${formatVND(tip)}`,
+                cust.group === 'reviewer'
+                  ? 'Review 5★! +0.4★'
+                  : hasWantedDrink
+                    ? `Combo Nước · Tip +${formatVND(tip)}`
+                    : missingWantedDrink
+                      ? `Thiếu nước · Tip +${formatVND(tip)}`
+                      : `Phục vụ giao · Tip +${formatVND(tip)}`,
               );
 
               cashDelta += orderPrice + tip;
@@ -3849,12 +4296,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               dayStatsMutated = true;
             }
 
-            // Pick next queued plate if any, else transition back to IDLE and walk home
             assignQueuedPlateOrHome();
             needsReactSync = true;
           }
         } else if (member.fsmState === 'CLEAN_TABLE') {
-          if (moveWaiterStep(12.5)) {
+          if (moveStaffAlongPath(member, waiterSpeed, 12.5)) {
             const targetTable = state.tables.find((t) => t.id === member.cleaningTableId);
             if (targetTable && targetTable.hasDirtyDishes) {
               targetTable.hasDirtyDishes = false;
@@ -3879,12 +4325,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                 '#38BDF8',
               );
             }
-            // Waiter FSM: CLEAN_TABLE -> SERVE_ORDER (if queued plate) else IDLE
             assignQueuedPlateOrHome();
             needsReactSync = true;
           }
         } else {
-          // IDLE: priority 1 = queued plates (SERVE_ORDER), priority 2 = dirty tables (CLEAN_TABLE), priority 3 = walk home
+          // IDLE: Priority 1 = readyPlates
           const nextPlateIdx = state.readyPlates.findIndex((p) =>
             state.customers.some((c) => c.id === p.customerId && c.status === 'seated'),
           );
@@ -3894,32 +4339,88 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             continue;
           }
 
-          const claimedTableIds = new Set(
-            state.staff
-              .filter(
-                (s) => s.role === 'waiter' && s.fsmState === 'CLEAN_TABLE' && s.cleaningTableId,
-              )
-              .map((s) => s.cleaningTableId as string),
-          );
-          const dirtyTable = state.tables.find(
-            (t) => t.hasDirtyDishes && !claimedTableIds.has(t.id),
-          );
-          if (dirtyTable) {
-            member.fsmState = 'CLEAN_TABLE';
-            member.cleaningTableId = dirtyTable.id;
-            member.carryingOrderId = null;
-            member.carryingItems = null;
-            member.path = buildStaffWaypoints(
-              state.pathGrid,
-              { x: member.x, y: member.y },
-              { x: dirtyTable.seatX, y: dirtyTable.seatY },
-            );
-            member.pathIndex = 0;
-            needsReactSync = true;
-            continue;
+          // Priority 2 (if Lv3+): Auto-assemble & deliver basic orders when stock & warming tray allow
+          if (member.level >= 3) {
+            const autoCycle = Math.max(0.6, 2.2 - (member.level - 3) * 0.5);
+            member.actionCooldown -= dt;
+            if (member.actionCooldown <= 0) {
+              member.actionCooldown = autoCycle;
+              const autoTarget = state.customers.find((c) => {
+                if (c.status !== 'seated' || c.inDelivery || c.isSpecialCombo) return false;
+                if (c.id === nextLockedId) return false; // Never steal customer player is actively assembling!
+                if (c.orderItems.length > 5) return false;
+                if (c.orderItems.includes('suon') && nextTrayCount <= 0) return false;
+                const req = getRequiredPlateIngredients(c.orderItems);
+                return req.every((ing) => nextInventory[ing] > 0);
+              });
+
+              if (autoTarget) {
+                const req = getRequiredPlateIngredients(autoTarget.orderItems);
+                if (!inventoryMutated) {
+                  nextInventory = { ...nextInventory };
+                  inventoryMutated = true;
+                }
+                for (const ing of req) nextInventory[ing] -= 1;
+                if (autoTarget.orderItems.includes('suon')) nextTrayCount -= 1;
+
+                let autoDrink: DrinkId | null = null;
+                if (autoTarget.orderedDrink && nextDrinkInventory[autoTarget.orderedDrink] > 0) {
+                  if (!drinkInventoryMutated) {
+                    nextDrinkInventory = { ...nextDrinkInventory };
+                    drinkInventoryMutated = true;
+                  }
+                  nextDrinkInventory[autoTarget.orderedDrink] -= 1;
+                  autoDrink = autoTarget.orderedDrink;
+                }
+
+                autoTarget.inDelivery = true;
+                member.fsmState = 'SERVE_ORDER';
+                member.cleaningTableId = null;
+                member.carryingOrderId = autoTarget.id;
+                member.carryingItems = [...autoTarget.orderItems];
+                member.carryingDrink = autoDrink;
+                member.workProgress = 0;
+                member.path = buildStaffWaypoints(
+                  state.pathGrid,
+                  { x: member.x, y: member.y },
+                  { x: autoTarget.x, y: autoTarget.y },
+                );
+                member.pathIndex = 0;
+                needsReactSync = true;
+                continue;
+              }
+            }
           }
 
-          moveWaiterStep(11);
+          // Fallback cleaning only if no Janitor is hired
+          if (!hasJanitor) {
+            const claimedTableIds = new Set(
+              state.staff
+                .filter((s) => s.fsmState === 'CLEAN_TABLE' && s.cleaningTableId)
+                .map((s) => s.cleaningTableId as string),
+            );
+            const dirtyTable = state.tables.find(
+              (t) => t.hasDirtyDishes && !claimedTableIds.has(t.id),
+            );
+            if (dirtyTable) {
+              member.fsmState = 'CLEAN_TABLE';
+              member.cleaningTableId = dirtyTable.id;
+              member.carryingOrderId = null;
+              member.carryingItems = null;
+              member.carryingDrink = null;
+              member.workProgress = 0;
+              member.path = buildStaffWaypoints(
+                state.pathGrid,
+                { x: member.x, y: member.y },
+                { x: dirtyTable.seatX, y: dirtyTable.seatY },
+              );
+              member.pathIndex = 0;
+              needsReactSync = true;
+              continue;
+            }
+          }
+
+          moveStaffAlongPath(member, waiterSpeed, 11);
         }
       }
     }
@@ -3968,7 +4469,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         );
 
         const baseInterval =
-          11.2 /
+          7.0 /
           (repFactor *
             cabinetFactor *
             dayFactor *
@@ -3990,7 +4491,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             state.specialComboChance,
             persona,
           );
-          const maxPatience = (isPeak ? 36 : 42) * patienceMultiplier;
+          const maxPatience = (isPeak ? 55 : 64) * patienceMultiplier;
           const seatTile = table.seatTile ?? {
             x: Math.floor(table.seatX),
             y: Math.floor(table.seatY),
@@ -4023,18 +4524,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             eatTimer: 0,
             walkPhase: Math.random() * Math.PI * 2,
             orderItems: order.items,
+            orderedDrink: order.drink,
             orderNote: order.note,
             servedItems: null,
+            servedDrink: null,
             angry: false,
           });
           soundEngine.playDoorBell();
           needsReactSync = true;
           state.spawnTimer = Math.max(
-            2.0,
+            1.4,
             targetInterval * (0.82 + Math.random() * 0.36),
           );
         } else {
-          state.spawnTimer = 2.0;
+          state.spawnTimer = 1.4;
         }
       }
 
@@ -4066,7 +4569,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             state.specialComboChance,
             persona,
           );
-          const maxPatience = 38 * patienceMultiplier;
+          const maxPatience = 57 * patienceMultiplier;
           const entryPath = buildCustomerWaypoints(
             state.pathGrid,
             { x: doorX, y: doorY },
@@ -4095,16 +4598,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             eatTimer: 0,
             walkPhase: Math.random() * Math.PI * 2,
             orderItems: order.items,
+            orderedDrink: order.drink,
             orderNote: order.note,
             servedItems: null,
+            servedDrink: null,
             angry: false,
           });
           soundEngine.playDoorBell();
           needsReactSync = true;
         }
         state.shipperSpawnTimer = Math.max(
-          8,
-          (18 - Math.min(6, state.day)) / (1 + mkt.customerBonus * 0.5),
+          5.0,
+          (11.2 - Math.min(3.5, state.day * 0.6)) / (1 + mkt.customerBonus * 0.5),
         );
       }
 
@@ -4118,8 +4623,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               .map((c) => c.tableId),
           );
           const freeTables = state.tables.filter(
-          (t) => !occupiedTableIds.has(t.id) && !t.hasDirtyDishes,
-        );
+            (t) => !occupiedTableIds.has(t.id) && !t.hasDirtyDishes,
+          );
           const hasReviewerNow = state.customers.some(
             (c) => c.group === 'reviewer' && c.status !== 'leaving',
           );
@@ -4133,7 +4638,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               Math.max(0.5, state.specialComboChance),
               persona,
             );
-            const maxPatience = 44 * patienceMultiplier;
+            const maxPatience = 66 * patienceMultiplier;
             const seatTile = table.seatTile ?? {
               x: Math.floor(table.seatX),
               y: Math.floor(table.seatY),
@@ -4166,8 +4671,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               eatTimer: 0,
               walkPhase: Math.random() * Math.PI * 2,
               orderItems: order.items,
+              orderedDrink: order.drink,
               orderNote: order.note,
               servedItems: null,
+              servedDrink: null,
               angry: false,
             });
             state.reviewersSpawnedInCycle += 1;
@@ -4210,7 +4717,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             c.x = c.targetX;
             c.y = c.targetY;
             c.status = 'seated';
-            if (!nextSelectedId) {
+            // Never auto-switch away from an active locked order
+            if (!nextSelectedId && !nextLockedId) {
               nextSelectedId = c.id;
             }
             needsReactSync = true;
@@ -4257,17 +4765,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ECONOMY_CONFIG.minReputation,
             Number((nextReputation - repLoss).toFixed(2)),
           );
+          if (nextLockedId === c.id) {
+            nextLockedId = null;
+            resetDraftOnLeave = true;
+            const tableObj = state.tables.find((t) => t.id === c.tableId);
+            leaveFeedbackMsg = c.isTakeout
+              ? `Đơn ${c.persona.name} đã rời đi!`
+              : `Khách ${tableObj?.label ?? c.tableId} đã rời đi!`;
+          }
           if (nextSelectedId === c.id) {
-            const another = state.customers.find(
-              (other) => other.id !== c.id && other.status === 'seated' && !other.inDelivery,
-            );
-            nextSelectedId = another ? another.id : null;
+            if (!nextLockedId) {
+              const another = state.customers.find(
+                (other) => other.id !== c.id && other.status === 'seated' && !other.inDelivery,
+              );
+              nextSelectedId = another ? another.id : null;
+            } else {
+              nextSelectedId = nextLockedId;
+            }
           }
           soundEngine.playError();
           state.cameraShake = 4.5;
           pushFloatingText(
             state.floatingTexts,
-            'Đợi lâu quá!',
+            nextLockedId === null && leaveFeedbackMsg ? leaveFeedbackMsg : 'Đợi lâu quá!',
             c.x,
             c.y - 0.8,
             '#F87171',
@@ -4364,11 +4884,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         reputation: nextReputation,
         branches: updatedBranches,
         inventory: spoiledInv,
+        drinkInventory: drinkInventoryMutated ? nextDrinkInventory : state.drinkInventory,
         warmingTrayCount: nextTrayCount,
         displayMinute: ECONOMY_CONFIG.dayEndMinute,
         peakLabel: null,
         isPowerOutageActive: false,
         selectedCustomerId: null,
+        lockedOrderId: null,
+        plateDraft: ['com'],
+        drinkDraft: null,
         tables: state.tables.map((t) =>
           t.hasDirtyDishes ? { ...t, hasDirtyDishes: false } : t,
         ),
@@ -4385,8 +4909,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       needsReactSync ||
       cashDelta !== 0 ||
       inventoryMutated ||
+      drinkInventoryMutated ||
       tablesMutated ||
       readyPlatesMutated ||
+      resetDraftOnLeave ||
+      nextLockedId !== state.lockedOrderId ||
       tutorialStepOverride !== state.tutorialStep
     ) {
       set({
@@ -4397,8 +4924,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         reputation: nextReputation,
         warmingTrayCount: nextTrayCount,
         inventory: inventoryMutated ? nextInventory : state.inventory,
+        drinkInventory: drinkInventoryMutated ? nextDrinkInventory : state.drinkInventory,
         selectedCustomerId: nextSelectedId,
-        plateDraft: nextSelectedId !== state.selectedCustomerId ? ['com'] : state.plateDraft,
+        lockedOrderId: nextLockedId,
+        plateDraft:
+          resetDraftOnLeave || (!nextLockedId && nextSelectedId !== state.selectedCustomerId)
+            ? ['com']
+            : state.plateDraft,
+        drinkDraft:
+          resetDraftOnLeave || (!nextLockedId && nextSelectedId !== state.selectedCustomerId)
+            ? null
+            : state.drinkDraft,
+        feedback: leaveFeedbackMsg
+          ? { id: nextFeedbackId++, tone: 'warning', message: leaveFeedbackMsg }
+          : state.feedback,
         grills: state.grills.map((g) => ({ ...g })),
         tables: tablesMutated ? state.tables.map((t) => ({ ...t })) : state.tables,
         staff: state.staff.map((s) => ({ ...s })),

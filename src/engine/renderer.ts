@@ -8,7 +8,7 @@ import {
   getTableGeometry,
   isWallProtectedCell,
 } from '../data/furniture';
-import { ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
+import { DRINK_CATALOG, ECONOMY_CONFIG, MENU_ITEMS, MenuItemId, TableEntity } from '../data/menu';
 import { canPlaceFurnitureAt } from './pathfinding';
 import { STAFF_CATALOG, StaffMemberEntity } from './staffAI';
 import { CustomerEntity, GameStoreState, GrillSlot } from '../store/useGameStore';
@@ -396,7 +396,8 @@ export function renderShopCanvas(
   for (const c of sortedCustomers) {
     if (c.status === 'seated') {
       const isSelected = c.id === state.selectedCustomerId;
-      drawCustomerOrderBubble(ctx, c, tile, isSelected);
+      const isLocked = c.id === state.lockedOrderId;
+      drawCustomerOrderBubble(ctx, c, tile, isSelected, isLocked);
     }
   }
 
@@ -908,6 +909,9 @@ function drawPlacedItemByType(
         drawCompactRiceCabinet(ctx, x, y, pxW, pxH, tile, state);
       }
       break;
+    case 'drink_fridge':
+      drawDrinkFridge(ctx, x, y, pxW, pxH, tile, state);
+      break;
     case 'trash': {
       const hasBurnt = state.grills.some((g) => g.status === 'burnt');
       const isHovered = hover.kind === 'trash' && hover.id === item.id;
@@ -1094,6 +1098,69 @@ function drawTakeoutCounter(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('QUẦY SHIPPER', cx + cw / 2, cy + ch * 0.78);
+}
+
+function drawDrinkFridge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tile: number,
+  state: GameStoreState,
+) {
+  const pad = tile * 0.09;
+  const cx = x + pad;
+  const cy = y + pad;
+  const cw = w - pad * 2;
+  const ch = h - pad * 2;
+
+  ctx.fillStyle = 'rgba(28, 22, 16, 0.2)';
+  drawRoundedRect(ctx, cx + 2, cy + 4, cw, ch, 7);
+  ctx.fill();
+
+  drawRoundedRect(ctx, cx, cy, cw, ch, 7);
+  const frameGrad = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  frameGrad.addColorStop(0, '#0284C7');
+  frameGrad.addColorStop(1, '#0F172A');
+  ctx.fillStyle = frameGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#7DD3FC';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Chilled glass interior showing colorful Vietnamese beverage cans
+  const glassPad = Math.max(3, tile * 0.08);
+  drawRoundedRect(
+    ctx,
+    cx + glassPad,
+    cy + glassPad,
+    cw - glassPad * 2,
+    ch - glassPad * 2 - tile * 0.12,
+    4,
+  );
+  ctx.fillStyle = state.isPowerOutageActive ? '#CBD5E1' : '#E0F2FE';
+  ctx.fill();
+
+  const canColors = ['#D97706', '#DC2626', '#16A34A', '#EC4899'];
+  const rowCount = 2;
+  const colCount = 2;
+  for (let r = 0; r < rowCount; r++) {
+    for (let c = 0; c < colCount; c++) {
+      const canX = cx + glassPad + (c + 0.5) * ((cw - glassPad * 2) / colCount);
+      const canY = cy + glassPad + (r + 0.5) * ((ch - glassPad * 2 - tile * 0.14) / rowCount);
+      ctx.fillStyle = canColors[(r * 2 + c) % canColors.length];
+      drawRoundedRect(ctx, canX - tile * 0.075, canY - tile * 0.09, tile * 0.15, tile * 0.18, 2);
+      ctx.fill();
+    }
+  }
+
+  const totalDrinks = Object.values(state.drinkInventory).reduce((s, v) => s + v, 0);
+  ctx.fillStyle = totalDrinks > 0 ? '#E0F2FE' : '#FCA5A5';
+  ctx.font = `700 ${Math.round(Math.max(8, tile * 0.14))}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`NƯỚC ${totalDrinks}`, cx + cw / 2, cy + ch - tile * 0.09);
 }
 
 function drawCompactRiceCabinet(
@@ -1303,9 +1370,16 @@ function drawSingleGrillSlot(
   const slotW = tile * 0.8;
   const slotH = tile * 0.8;
 
-  if (isHovered || g.status === 'golden' || g.status === 'burnt') {
+  if (isHovered || g.isAboutToBurn || g.status === 'golden' || g.status === 'burnt') {
     drawRoundedRect(ctx, slotX, slotY, slotW, slotH, 6);
-    if (g.status === 'golden') {
+    if (g.isAboutToBurn && g.status !== 'burnt') {
+      const pulse = 0.55 + 0.45 * Math.sin(ambientTime * 16);
+      ctx.fillStyle = `rgba(234, 88, 12, ${0.16 * pulse})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+    } else if (g.status === 'golden') {
       const pulse = 0.65 + 0.35 * Math.sin(ambientTime * 8);
       ctx.strokeStyle = `rgba(252, 211, 77, ${pulse})`;
       ctx.lineWidth = 2.6;
@@ -1405,11 +1479,24 @@ function drawSingleGrillSlot(
 
   const fillW = Math.max(2, barW * (Math.min(100, g.progress) / 100));
   ctx.fillStyle =
-    g.status === 'golden' ? '#F59E0B' : g.status === 'burnt' ? '#EF4444' : '#FCA5A5';
+    g.status === 'burnt'
+      ? '#EF4444'
+      : g.isAboutToBurn
+        ? '#EA580C'
+        : g.status === 'golden'
+          ? '#F59E0B'
+          : '#FCA5A5';
   drawRoundedRect(ctx, barX, barY, fillW, barH, 3);
   ctx.fill();
 
-  if (g.status === 'golden' || g.status === 'burnt') {
+  if (g.isAboutToBurn && g.status !== 'burnt') {
+    const flash = Math.sin(ambientTime * 16) > 0;
+    ctx.fillStyle = flash ? '#FEF08A' : '#FCA5A5';
+    ctx.font = `700 ${Math.round(tile * 0.13)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('SẮP CHÁY!', cx, slotY + tile * 0.22);
+  } else if (g.status === 'golden' || g.status === 'burnt') {
     ctx.fillStyle = g.status === 'golden' ? '#FEF08A' : '#FCA5A5';
     ctx.font = `700 ${Math.round(tile * 0.14)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
@@ -2204,7 +2291,7 @@ function drawStaffMember(
     ctx.fill();
   }
 
-  // Carried Cơm Tấm plate when Waiter FSM === 'SERVE_ORDER', or cleaning cloth when 'CLEAN_TABLE'
+  // Carried Cơm Tấm plate + optional cold drink or cleaning cloth
   if (s.role === 'waiter' && s.fsmState === 'SERVE_ORDER' && s.carryingItems) {
     drawServedPlateOnTable(
       ctx,
@@ -2213,13 +2300,41 @@ function drawStaffMember(
       r * 0.65,
       s.carryingItems,
     );
-  } else if (s.role === 'waiter' && s.fsmState === 'CLEAN_TABLE') {
+    if (s.carryingDrink) {
+      drawRoundedRect(ctx, cx - r * 1.15, cy - r * 0.05, r * 0.42, r * 0.62, 3);
+      ctx.fillStyle = '#0EA5E9';
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  } else if (s.fsmState === 'CLEAN_TABLE') {
     drawRoundedRect(ctx, cx + r * 0.6, cy - r * 0.1, r * 0.65, r * 0.45, 3);
     ctx.fillStyle = '#38BDF8';
     ctx.fill();
     ctx.strokeStyle = '#0284C7';
     ctx.lineWidth = 1.2;
     ctx.stroke();
+  }
+
+  // Overhead emoji badge (🍳 / 🍽️ / 🧹)
+  ctx.font = `${Math.round(Math.max(11, tile * 0.24))}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(def.emoji, cx, cy - r * 1.15);
+
+  // Action progress bar when moving/performing task
+  if (s.workProgress > 0 && s.workProgress < 1) {
+    const barW = tile * 0.72;
+    const barH = Math.max(4, tile * 0.075);
+    const barX = cx - barW / 2;
+    const barY = cy + r * 0.78;
+    ctx.fillStyle = 'rgba(28, 22, 16, 0.7)';
+    drawRoundedRect(ctx, barX, barY, barW, barH, 2);
+    ctx.fill();
+    ctx.fillStyle = s.fsmState === 'CLEAN_TABLE' ? '#38BDF8' : '#34D399';
+    drawRoundedRect(ctx, barX, barY, Math.max(2, barW * s.workProgress), barH, 2);
+    ctx.fill();
   }
 
   // Crisp role tag below
@@ -2232,7 +2347,7 @@ function drawStaffMember(
       ? `${def.name} · Dọn bàn`
       : `${def.name} Lv${s.level}`,
     cx,
-    cy + r * 0.95,
+    cy + r * 1.0,
   );
 }
 
@@ -2249,10 +2364,11 @@ function drawCustomer(
   const cy = c.y * tile + bob;
   const r = tile * 0.3;
 
-  if (isSelected && c.status === 'seated') {
-    const pulse = 1 + 0.08 * Math.sin(state.ambientTime * 7);
-    ctx.strokeStyle = '#D4841A';
-    ctx.lineWidth = 3;
+  const isLocked = c.id === state.lockedOrderId;
+  if ((isSelected || isLocked) && c.status === 'seated') {
+    const pulse = 1 + 0.08 * Math.sin(state.ambientTime * (isLocked ? 10 : 7));
+    ctx.strokeStyle = isLocked ? '#EA580C' : '#D4841A';
+    ctx.lineWidth = isLocked ? 3.6 : 3;
     ctx.beginPath();
     ctx.arc(cx, cy + tile * 0.04, r * 1.38 * pulse, 0, Math.PI * 2);
     ctx.stroke();
@@ -2360,6 +2476,7 @@ function drawCustomerOrderBubble(
   c: CustomerEntity,
   tile: number,
   isSelected: boolean,
+  isLocked: boolean,
 ) {
   const cx = c.x * tile;
   const bubbleY = Math.max(tile * 0.82, (c.y - 2.38) * tile);
@@ -2368,11 +2485,14 @@ function drawCustomerOrderBubble(
     .filter((id) => id !== 'com')
     .map((id) => MENU_ITEMS[id].shortName);
   const line1 = displayItems.slice(0, 3).join(' · ') || 'Cơm tấm';
-  const line2 = displayItems.length > 3 ? displayItems.slice(3).join(' · ') : '';
+  const restItemsText = displayItems.length > 3 ? displayItems.slice(3).join(' · ') : '';
+  const drinkDef = c.orderedDrink ? DRINK_CATALOG[c.orderedDrink] : null;
+  const drinkLine = drinkDef ? `+ ${drinkDef.badgeText} ${drinkDef.shortName}` : '';
+  const line2 = restItemsText && drinkLine ? `${restItemsText} · ${drinkLine}` : restItemsText || drinkLine;
 
-  const hasTopTag = c.isSpecialCombo || c.isTakeout || c.inDelivery;
-  const bw = tile * (c.isSpecialCombo ? 2.55 : 2.35);
-  const bh = (line2 ? tile * 0.82 : tile * 0.62) + (hasTopTag ? tile * 0.26 : 0);
+  const hasTopTag = isLocked || c.isSpecialCombo || c.isTakeout || c.inDelivery;
+  const bw = tile * (c.isSpecialCombo || drinkLine ? 2.65 : 2.35);
+  const bh = (line2 ? tile * 0.86 : tile * 0.62) + (hasTopTag ? tile * 0.27 : 0);
   const bx = Math.max(4, cx - bw / 2);
   const by = bubbleY - bh / 2;
 
@@ -2381,20 +2501,24 @@ function drawCustomerOrderBubble(
   ctx.fill();
 
   drawRoundedRect(ctx, bx, by, bw, bh, 8);
-  ctx.fillStyle = c.isSpecialCombo
-    ? '#FFFBEB'
-    : isSelected
-      ? '#FFFBEB'
-      : '#FAF6EE';
-  ctx.fill();
-  ctx.strokeStyle = isSelected
-    ? '#D4841A'
+  ctx.fillStyle = isLocked
+    ? '#FFF7ED'
     : c.isSpecialCombo
-      ? '#F59E0B'
-      : c.patienceTier === 'red'
-        ? '#DC2626'
-        : '#8C7A65';
-  ctx.lineWidth = isSelected || c.isSpecialCombo ? 2.5 : 1.8;
+      ? '#FFFBEB'
+      : isSelected
+        ? '#FFFBEB'
+        : '#FAF6EE';
+  ctx.fill();
+  ctx.strokeStyle = isLocked
+    ? '#EA580C'
+    : isSelected
+      ? '#D4841A'
+      : c.isSpecialCombo
+        ? '#F59E0B'
+        : c.patienceTier === 'red'
+          ? '#DC2626'
+          : '#8C7A65';
+  ctx.lineWidth = isLocked ? 3 : isSelected || c.isSpecialCombo ? 2.5 : 1.8;
   ctx.stroke();
 
   if (hasTopTag) {
@@ -2402,9 +2526,11 @@ function drawCustomerOrderBubble(
     drawRoundedRect(ctx, bx + 2, by + 2, bw - 4, tagH, 5);
     ctx.fillStyle = c.inDelivery
       ? '#1F5E55'
-      : c.isSpecialCombo
-        ? '#D97706'
-        : '#15803D';
+      : isLocked
+        ? '#EA580C'
+        : c.isSpecialCombo
+          ? '#D97706'
+          : '#15803D';
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 ${Math.round(Math.max(9, tile * 0.14))}px "Plus Jakarta Sans", sans-serif`;
@@ -2413,15 +2539,17 @@ function drawCustomerOrderBubble(
     ctx.fillText(
       c.inDelivery
         ? 'ĐANG BƯNG MÓN...'
-        : c.isSpecialCombo
-          ? 'Suất Đặc Biệt ★'
-          : 'SHIPPER · MANG ĐI',
+        : isLocked
+          ? 'ĐANG LÀM'
+          : c.isSpecialCombo
+            ? 'Suất Đặc Biệt ★'
+            : 'SHIPPER · MANG ĐI',
       bx + bw / 2,
       by + 2 + tagH / 2,
     );
   }
 
-  ctx.fillStyle = isSelected || c.isSpecialCombo ? '#FFFBEB' : '#FAF6EE';
+  ctx.fillStyle = isLocked ? '#FFF7ED' : isSelected || c.isSpecialCombo ? '#FFFBEB' : '#FAF6EE';
   ctx.beginPath();
   ctx.moveTo(cx - 6, by + bh);
   ctx.lineTo(cx + 6, by + bh);
@@ -2437,8 +2565,8 @@ function drawCustomerOrderBubble(
   ctx.textBaseline = 'middle';
   if (line2) {
     ctx.fillText(line1, bx + bw / 2, by + textOffset + contentH * 0.27);
-    ctx.fillStyle = '#574C40';
-    ctx.font = `600 ${Math.round(tile * 0.155)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = drinkLine && !restItemsText ? '#0369A1' : '#574C40';
+    ctx.font = `700 ${Math.round(tile * 0.15)}px "Plus Jakarta Sans", sans-serif`;
     ctx.fillText(line2, bx + bw / 2, by + textOffset + contentH * 0.56);
   } else {
     ctx.fillText(line1, bx + bw / 2, by + textOffset + contentH * 0.36);

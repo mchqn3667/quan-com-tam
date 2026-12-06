@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, ShoppingBasket, Sparkles, X } from 'lucide-react';
-import { MARKET_INGREDIENTS, formatVND } from '../data/menu';
-import { useGameStore } from '../store/useGameStore';
+import { ArrowDown, ArrowUp, CupSoda, PackagePlus, ShoppingBasket, Sparkles, X } from 'lucide-react';
+import { DRINK_LIST, MARKET_INGREDIENTS, formatVND } from '../data/menu';
+import { getDrinkFridgeCapacity, useGameStore } from '../store/useGameStore';
 import { BottomSheetModal } from './BottomSheetModal';
 
 interface MarketModalProps {
@@ -10,6 +10,8 @@ interface MarketModalProps {
 export function MarketModal({ onClose }: MarketModalProps) {
   const cash = useGameStore((s) => s.cash);
   const inventory = useGameStore((s) => s.inventory);
+  const drinkInventory = useGameStore((s) => s.drinkInventory);
+  const furniture = useGameStore((s) => s.furniture);
   const marketPrices = useGameStore((s) => s.marketPrices);
   const dailyEvent = useGameStore((s) => s.dailyEvent);
   const tables = useGameStore((s) => s.tables);
@@ -17,6 +19,11 @@ export function MarketModal({ onClose }: MarketModalProps) {
 
   const buyIngredient = useGameStore((s) => s.buyIngredient);
   const quickRestockRecommended = useGameStore((s) => s.quickRestockRecommended);
+  const buyDrink = useGameStore((s) => s.buyDrink);
+  const quickRestockDrinks = useGameStore((s) => s.quickRestockDrinks);
+
+  const drinkCapacity = getDrinkFridgeCapacity(furniture);
+  const totalDrinks = Object.values(drinkInventory).reduce((s, v) => s + v, 0);
 
   const recommendedTarget = Math.min(
     60,
@@ -192,6 +199,91 @@ export function MarketModal({ onClose }: MarketModalProps) {
                 </div>
               );
             })}
+          </div>
+
+          {/* Cold Beverages Wholesale Section (100% preserved overnight!) */}
+          <div className="mt-5 border-t border-[#E6DEC8] pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2.5">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0369A1]">
+                  <CupSoda className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    Nhập Nước Ngọt Tủ Lạnh ({totalDrinks}/{drinkCapacity} chai/ly)
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#0C4A6E]">
+                  Giữ 100% qua đêm không hư hao · Giao đúng nước khách gọi thưởng{' '}
+                  <strong className="text-[#15803D]">+20% Tip Combo</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={quickRestockDrinks}
+                disabled={totalDrinks >= drinkCapacity}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Nhập nhanh Nước ngọt</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {DRINK_LIST.map((drink) => {
+                const stock = drinkInventory[drink.id] ?? 0;
+                const remainSpace = Math.max(0, drinkCapacity - totalDrinks);
+
+                return (
+                  <div
+                    key={drink.id}
+                    className="flex flex-col justify-between rounded-xl border border-[#BAE6FD] bg-white p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-sm font-bold text-[#231C16]">
+                          <span aria-hidden="true">{drink.badgeText}</span>
+                          <span>{drink.name}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#65594C]">
+                          Vốn{' '}
+                          <strong className="font-mono-num">
+                            {formatVND(drink.wholesaleCost)}
+                          </strong>{' '}
+                          · Bán{' '}
+                          <strong className="font-mono-num text-[#15803D]">
+                            {formatVND(drink.price)}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-mono-num text-xs font-bold text-[#0284C7]">
+                          Còn: {stock}
+                        </div>
+                        <div className="text-[10px] text-[#7A6E61]">Giữ 100%</div>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-[#EAE3D5] pt-2">
+                      <button
+                        type="button"
+                        onClick={() => buyDrink(drink.id, 5)}
+                        disabled={cash < drink.wholesaleCost * 5 || remainSpace <= 0}
+                        className="h-8 rounded-lg border border-[#D6CCB9] bg-[#FAF7F2] px-2.5 font-mono-num text-xs font-bold text-[#231C16] hover:bg-[#EAE3D5] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        +5 ({formatVND(drink.wholesaleCost * 5)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => buyDrink(drink.id, 12)}
+                        disabled={cash < drink.wholesaleCost * 12 || remainSpace <= 0}
+                        className="h-8 rounded-lg bg-[#0284C7] px-2.5 font-mono-num text-xs font-bold text-white hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:bg-[#D6CCB9] disabled:text-[#65594C]"
+                      >
+                        +12 ({formatVND(drink.wholesaleCost * 12)})
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
     </BottomSheetModal>
   );

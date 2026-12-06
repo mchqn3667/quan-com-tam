@@ -101,12 +101,111 @@ export const MENU_ITEMS: Record<MenuItemId, MenuItemDefinition> = {
   },
 };
 
+export type DrinkId =
+  | 'tra_da'
+  | 'nuoc_suoi'
+  | 'coca'
+  | 'seven_up'
+  | 'sprite'
+  | 'sting_dau';
+
+export interface DrinkDefinition {
+  id: DrinkId;
+  name: string;
+  shortName: string;
+  price: number;
+  wholesaleCost: number;
+  swatch: string;
+  badgeText: string;
+}
+
+export const DRINK_CATALOG: Record<DrinkId, DrinkDefinition> = {
+  tra_da: {
+    id: 'tra_da',
+    name: 'Trà đá',
+    shortName: 'Trà đá',
+    price: 5_000,
+    wholesaleCost: 1_500,
+    swatch: '#D97706',
+    badgeText: '🧊',
+  },
+  nuoc_suoi: {
+    id: 'nuoc_suoi',
+    name: 'Nước suối',
+    shortName: 'Suối',
+    price: 10_000,
+    wholesaleCost: 4_000,
+    swatch: '#0284C7',
+    badgeText: '💧',
+  },
+  coca: {
+    id: 'coca',
+    name: 'Coca-Cola',
+    shortName: 'Coca',
+    price: 15_000,
+    wholesaleCost: 8_000,
+    swatch: '#DC2626',
+    badgeText: '🥤',
+  },
+  seven_up: {
+    id: 'seven_up',
+    name: '7Up',
+    shortName: '7Up',
+    price: 15_000,
+    wholesaleCost: 8_000,
+    swatch: '#16A34A',
+    badgeText: '🍋',
+  },
+  sprite: {
+    id: 'sprite',
+    name: 'Sprite',
+    shortName: 'Sprite',
+    price: 15_000,
+    wholesaleCost: 8_000,
+    swatch: '#0D9488',
+    badgeText: '🫧',
+  },
+  sting_dau: {
+    id: 'sting_dau',
+    name: 'Sting Dâu',
+    shortName: 'Sting',
+    price: 15_000,
+    wholesaleCost: 8_000,
+    swatch: '#DB2777',
+    badgeText: '🍓',
+  },
+};
+
+export const DRINK_IDS: DrinkId[] = [
+  'tra_da',
+  'nuoc_suoi',
+  'coca',
+  'seven_up',
+  'sprite',
+  'sting_dau',
+];
+
+export const DRINK_LIST: DrinkDefinition[] = DRINK_IDS.map((id) => DRINK_CATALOG[id]);
+
+export type DrinkInventoryMap = Record<DrinkId, number>;
+
+export function getStarterDrinkInventory(): DrinkInventoryMap {
+  return {
+    tra_da: 12,
+    nuoc_suoi: 8,
+    coca: 6,
+    seven_up: 6,
+    sprite: 6,
+    sting_dau: 6,
+  };
+}
+
 export const MAIN_ITEM_IDS: MenuItemId[] = ['suon', 'bi', 'cha', 'opla'];
 export const EXTRA_ITEM_IDS: MenuItemId[] = ['mohanh', 'dochua', 'canh'];
 
 /** Core financial and schedule constants */
 export const ECONOMY_CONFIG = {
-  startingCash: 2_000_000,
+  startingCash: 2_500_000,
   startingReputation: 3.0,
   minReputation: 1.0,
   maxReputation: 5.0,
@@ -114,23 +213,27 @@ export const ECONOMY_CONFIG = {
   rawPorkCost: MENU_ITEMS.suon.cost,
   baseWarmingTrayCapacity: 4,
   upgradedWarmingTrayCapacity: 6,
+  baseDrinkFridgeCapacity: 60,
   goldenTipMultiplier: 1.2,
   baseTipRate: 0.12,
   prepStartMinute: 5 * 60 + 30, // 05:30
   dayStartMinute: 6 * 60 + 30, // 06:30
   dayEndMinute: 21 * 60, // 21:00
-  /** 870 game minutes / 150 real seconds (~2.5 min at 1x) = 5.8 game min per real sec */
-  gameMinutesPerRealSec: 870 / 150,
+  /** 870 game minutes / 228 real seconds (~3.8 real min at 1x) */
+  gameMinutesPerRealSec: 870 / 228,
   peakHours: [
-    { start: 7 * 60, end: 8 * 60 + 30, label: 'Cao điểm sáng (07:00–08:30)' },
-    { start: 11 * 60 + 30, end: 13 * 60, label: 'Cao điểm trưa (11:30–13:00)' },
+    { start: 7 * 60, end: 9 * 60, label: 'Cao điểm sáng (07:00–09:00)' },
+    { start: 11 * 60 + 30, end: 13 * 60 + 30, label: 'Cao điểm trưa (11:30–13:30)' },
+    { start: 17 * 60 + 30, end: 19 * 60 + 30, label: 'Cao điểm tối (17:30–19:30)' },
   ],
   grillZones: {
     defaultGoldenStart: 55,
-    defaultGoldenEnd: 85,
+    defaultGoldenEnd: 99,
+    defaultAboutToBurnStart: 80,
     honeyGoldenStart: 50,
-    honeyGoldenEnd: 88,
-    baseCookRatePerSec: 7.4, // ~7.4s to golden, ~4s golden window
+    honeyGoldenEnd: 99,
+    honeyAboutToBurnStart: 84,
+    baseCookRatePerSec: 7.4,
   },
 } as const;
 
@@ -647,9 +750,16 @@ export function generateRandomOrder(
   persona?: CustomerPersona,
 ): {
   items: MenuItemId[];
+  drink: DrinkId | null;
   note: string;
   isSpecialCombo: boolean;
 } {
+  // 45-60% of customers also order a Vietnamese soft drink or iced tea
+  const orderedDrink: DrinkId | null =
+    Math.random() < 0.52
+      ? DRINK_IDS[Math.floor(Math.random() * DRINK_IDS.length)]
+      : null;
+
   if (Math.random() < Math.min(0.8, Math.max(0.15, specialComboChance))) {
     const line =
       persona?.saigonLines[
@@ -657,6 +767,7 @@ export function generateRandomOrder(
       ] ?? ORDER_NOTES.fullCombo;
     return {
       items: [...SPECIAL_COMBO_ITEMS],
+      drink: orderedDrink,
       note: line,
       isSpecialCombo: true,
     };
@@ -714,6 +825,7 @@ export function generateRandomOrder(
 
   return {
     items,
+    drink: orderedDrink,
     note,
     isSpecialCombo: items.length === SPECIAL_COMBO_ITEMS.length,
   };

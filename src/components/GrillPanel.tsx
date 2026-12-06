@@ -131,43 +131,53 @@ export function GrillPanel() {
           const statusLabel =
             g.status === 'empty'
               ? 'Vỉ trống'
-              : g.status === 'raw'
-                ? 'Còn sống'
-                : g.status === 'golden'
-                  ? 'Vàng thơm'
-                  : 'Cháy khét';
+              : g.status === 'burnt'
+                ? 'Cháy khét'
+                : g.isAboutToBurn
+                  ? '🔥 SẮP CHÁY!'
+                  : g.status === 'golden'
+                    ? 'Vàng thơm'
+                    : 'Còn sống';
 
           const actionText =
             g.status === 'empty'
               ? `Đặt (-${formatVND(ECONOMY_CONFIG.rawPorkCost).replace('.000đ', 'k')})`
-              : g.status === 'raw'
-                ? 'Đang nướng'
+              : g.status === 'burnt'
+                ? 'Vứt rác'
                 : g.status === 'golden'
-                  ? 'Gắp khay'
-                  : 'Vứt rác';
+                  ? g.isAboutToBurn
+                    ? 'Gắp gấp!'
+                    : 'Gắp khay'
+                  : 'Đang nướng';
 
           const cardTone =
-            g.status === 'golden'
-              ? 'border-[#D4841A] bg-[#FFFBEB]'
-              : g.status === 'burnt'
-                ? 'border-[#DC2626] bg-[#FEF2F2]'
-                : 'border-[#D6CCB9] bg-white';
+            g.status === 'burnt'
+              ? 'border-[#DC2626] bg-[#FEF2F2]'
+              : g.isAboutToBurn
+                ? 'border-2 border-[#EF4444] bg-[#FFF7ED] ring-2 ring-[#EA580C]/45 animate-pulse'
+                : g.status === 'golden'
+                  ? 'border-[#D4841A] bg-[#FFFBEB]'
+                  : 'border-[#D6CCB9] bg-white';
 
           const btnTone =
             g.status === 'empty'
               ? 'bg-[#27211D] text-[#F6F1E7] hover:bg-[#3A3129]'
-              : g.status === 'raw'
-                ? 'bg-[#EAE3D5] text-[#65594C]'
-                : g.status === 'golden'
-                  ? 'bg-[#D4841A] text-white hover:bg-[#B86E10]'
-                  : 'bg-[#DC2626] text-white hover:bg-[#B91C1C]';
+              : g.status === 'burnt'
+                ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                : g.isAboutToBurn
+                  ? 'bg-[#EA580C] text-white hover:bg-[#C2410C]'
+                  : g.status === 'golden'
+                    ? 'bg-[#D4841A] text-white hover:bg-[#B86E10]'
+                    : 'bg-[#EAE3D5] text-[#65594C]';
 
           const barFillTone =
-            g.status === 'golden'
-              ? 'bg-[#D4841A]'
-              : g.status === 'burnt'
-                ? 'bg-[#DC2626]'
-                : 'bg-[#D97757]';
+            g.status === 'burnt'
+              ? 'bg-[#DC2626]'
+              : g.isAboutToBurn
+                ? 'bg-[#EA580C]'
+                : g.status === 'golden'
+                  ? 'bg-[#D4841A]'
+                  : 'bg-[#D97757]';
 
           return (
             <div
@@ -218,11 +228,13 @@ export function GrillPanel() {
               <div className="mb-2 flex items-center justify-between text-[11px]">
                 <span
                   className={`font-semibold ${
-                    g.status === 'golden'
-                      ? 'text-[#B45309]'
-                      : g.status === 'burnt'
-                        ? 'text-[#DC2626]'
-                        : 'text-[#65594C]'
+                    g.status === 'burnt'
+                      ? 'text-[#DC2626]'
+                      : g.isAboutToBurn
+                        ? 'font-extrabold text-[#EA580C]'
+                        : g.status === 'golden'
+                          ? 'text-[#B45309]'
+                          : 'text-[#65594C]'
                   }`}
                 >
                   {statusLabel}

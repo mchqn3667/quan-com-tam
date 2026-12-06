@@ -7,6 +7,8 @@ import {
 import { DAILY_EVENTS_CATALOG, DailyEventId } from '../data/events';
 import { ActiveCampaignState, BrandUpgradeId } from '../data/marketing';
 import {
+  DRINK_IDS,
+  DrinkInventoryMap,
   ECONOMY_CONFIG,
   IngredientId,
   InventoryMap,
@@ -14,8 +16,10 @@ import {
   MarketPriceMap,
   UpgradeId,
   generateMorningMarketPrices,
+  getStarterDrinkInventory,
   getStarterInventory,
 } from '../data/menu';
+import { clampStaffLevel, normalizeStaffRole } from '../engine/staffAI';
 import type { DayStats, GameStoreState } from '../store/useGameStore';
 
 export const SAVE_STORAGE_KEY = 'quan_com_tam_save_v1';
@@ -35,6 +39,7 @@ export interface SavePayloadV1 {
   activeCampaigns: ActiveCampaignState[];
   brandUpgrades: BrandUpgradeId[];
   inventory: InventoryMap;
+  drinkInventory?: DrinkInventoryMap;
   marketPrices: MarketPriceMap;
   dailyEventId: DailyEventId;
   nextDayReviewerBoost: number;
@@ -64,6 +69,8 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
       cleaningTableId: null,
       carryingOrderId: null,
       carryingItems: null,
+      carryingDrink: null,
+      workProgress: 0,
       path: [],
       pathIndex: 0,
     })),
@@ -89,6 +96,7 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     activeCampaigns: state.activeCampaigns.map((c) => ({ ...c })),
     brandUpgrades: [...state.brandUpgrades],
     inventory: { ...state.inventory },
+    drinkInventory: { ...state.drinkInventory },
     marketPrices: { ...state.marketPrices },
     dailyEventId: state.dailyEvent.id,
     nextDayReviewerBoost: state.nextDayReviewerBoost,
@@ -209,10 +217,14 @@ export function parseAndValidateSave(
       hasManager: Boolean(bObj.hasManager),
       staff: (bObj.staff as Record<string, unknown>[]).map((s) => ({
         ...(s as unknown as BranchRuntimeData['staff'][number]),
+        role: normalizeStaffRole(String(s.role ?? 'assistant_chef')),
+        level: clampStaffLevel(Number(s.level ?? 1)),
         fsmState: 'IDLE',
         cleaningTableId: null,
         carryingOrderId: null,
         carryingItems: null,
+        carryingDrink: null,
+        workProgress: 0,
         path: [],
         pathIndex: 0,
       })),
@@ -243,6 +255,18 @@ export function parseAndValidateSave(
       return { ok: false, error: `Số lượng kho của "${ingId}" không hợp lệ.` };
     }
     sanitizedInv[ingId] = Math.floor(val);
+  }
+
+  // Sanitize drink inventory (backward compatible with older saves without drinkInventory)
+  const sanitizedDrinkInv = getStarterDrinkInventory();
+  if (typeof obj.drinkInventory === 'object' && obj.drinkInventory !== null) {
+    const rawDrink = obj.drinkInventory as Record<string, unknown>;
+    for (const dId of DRINK_IDS) {
+      const val = rawDrink[dId];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        sanitizedDrinkInv[dId] = Math.floor(val);
+      }
+    }
   }
 
   const dailyEventId: DailyEventId =
@@ -285,6 +309,7 @@ export function parseAndValidateSave(
         ? (obj.brandUpgrades as BrandUpgradeId[])
         : [],
       inventory: sanitizedInv,
+      drinkInventory: sanitizedDrinkInv,
       marketPrices,
       dailyEventId,
       nextDayReviewerBoost:

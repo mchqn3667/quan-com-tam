@@ -9,7 +9,7 @@ import { ShopCanvas } from './components/ShopCanvas';
 import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
-import { MENU_ITEMS } from './data/menu';
+import { DRINK_CATALOG, MENU_ITEMS } from './data/menu';
 import { useGameStore } from './store/useGameStore';
 import { loadGameFromStorage } from './utils/saveSystem';
 
@@ -20,11 +20,15 @@ export default function App() {
   const customers = useGameStore((s) => s.customers);
   const tables = useGameStore((s) => s.tables);
   const selectedCustomerId = useGameStore((s) => s.selectedCustomerId);
+  const lockedOrderId = useGameStore((s) => s.lockedOrderId);
   const selectCustomer = useGameStore((s) => s.selectCustomer);
   const mobileTab = useGameStore((s) => s.mobileTab);
   const setMobileTab = useGameStore((s) => s.setMobileTab);
 
   const goldenCount = grills.filter((g) => g.status === 'golden').length;
+  const aboutToBurnCount = grills.filter(
+    (g) => g.isAboutToBurn && g.status !== 'empty' && g.status !== 'burnt',
+  ).length;
   const burntCount = grills.filter((g) => g.status === 'burnt').length;
   const readyPorkBadge = goldenCount + warmingTrayCount;
   const seatedCustomers = customers.filter(
@@ -170,6 +174,7 @@ export default function App() {
                 ) : (
                   seatedCustomers.map((c) => {
                     const isSelected = c.id === selectedCustomerId;
+                    const isLocked = c.id === lockedOrderId;
                     const loc = c.isTakeout
                       ? 'Shipper'
                       : tables.find((t) => t.id === c.tableId)?.label ?? 'Bàn';
@@ -186,16 +191,28 @@ export default function App() {
                         key={c.id}
                         type="button"
                         onClick={() => selectCustomer(c.id)}
-                        className={`flex h-11 min-w-[148px] shrink-0 flex-col justify-between rounded-lg border px-2 py-1 text-left transition-colors ${
-                          isSelected
-                            ? 'border-[#FCD34D] bg-[#3A3129] text-white'
-                            : 'border-[#4A3F35] bg-[#1C1815] text-[#E7DEC9]'
+                        className={`flex h-11 min-w-[154px] shrink-0 flex-col justify-between rounded-lg border px-2 py-1 text-left transition-colors ${
+                          isLocked
+                            ? 'border-[#EA580C] bg-[#3B2316] text-white ring-1 ring-[#FB923C]'
+                            : isSelected
+                              ? 'border-[#FCD34D] bg-[#3A3129] text-white'
+                              : 'border-[#4A3F35] bg-[#1C1815] text-[#E7DEC9]'
                         }`}
                       >
                         <div className="flex w-full items-center justify-between gap-1 text-[10px] font-bold">
-                          <span className="truncate text-[#FCD34D]">{loc}</span>
+                          <span className="inline-flex items-center gap-1 truncate text-[#FCD34D]">
+                            {isLocked && (
+                              <span className="rounded bg-[#EA580C] px-1 text-[8px] font-extrabold text-white">
+                                ĐANG LÀM
+                              </span>
+                            )}
+                            <span>{loc}</span>
+                          </span>
                           <span className="truncate text-[#C7BAA5]">
                             {c.orderItems.map((id) => MENU_ITEMS[id].shortName).join('+')}
+                            {c.orderedDrink
+                              ? `+${DRINK_CATALOG[c.orderedDrink].badgeText}`
+                              : ''}
                           </span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#3A3129]">
@@ -222,21 +239,31 @@ export default function App() {
                   aria-selected={mobileTab === 'grill'}
                   onClick={() => setMobileTab('grill')}
                   className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-bold transition-colors ${
-                    mobileTab === 'grill'
-                      ? 'bg-[#27211D] text-white shadow-xs'
-                      : 'border border-[#D6CCB9] bg-white text-[#4A4036]'
+                    mobileTab !== 'grill' && aboutToBurnCount > 0
+                      ? 'border-2 border-[#EF4444] bg-[#FEF2F2] text-[#DC2626] animate-pulse'
+                      : mobileTab === 'grill'
+                        ? 'bg-[#27211D] text-white shadow-xs'
+                        : 'border border-[#D6CCB9] bg-white text-[#4A4036]'
                   }`}
                 >
                   <Flame
                     className={`h-4 w-4 shrink-0 ${
-                      mobileTab === 'grill' ? 'text-[#FB923C]' : 'text-[#C84B24]'
+                      mobileTab !== 'grill' && aboutToBurnCount > 0
+                        ? 'text-[#DC2626]'
+                        : mobileTab === 'grill'
+                          ? 'text-[#FB923C]'
+                          : 'text-[#C84B24]'
                     }`}
                     aria-hidden="true"
                   />
-                  <span className="truncate">Bếp Than & Khay</span>
+                  <span className="truncate">
+                    {mobileTab !== 'grill' && aboutToBurnCount > 0
+                      ? `⚠️ ${aboutToBurnCount} sắp cháy`
+                      : 'Bếp Than & Khay'}
+                  </span>
                   <span
                     className={`inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold ${
-                      burntCount > 0
+                      aboutToBurnCount > 0 || burntCount > 0
                         ? 'bg-[#DC2626] text-white'
                         : readyPorkBadge > 0
                           ? 'bg-[#D97706] text-white'
@@ -244,9 +271,9 @@ export default function App() {
                             ? 'bg-[#3A3129] text-[#D6CBB8]'
                             : 'bg-[#EFE9DC] text-[#574C40]'
                     }`}
-                    title={`Sườn vàng trên vỉ: ${goldenCount}, Khay giữ nóng: ${warmingTrayCount}`}
+                    title={`Sườn vàng trên vỉ: ${goldenCount}, Sắp cháy: ${aboutToBurnCount}, Khay giữ nóng: ${warmingTrayCount}`}
                   >
-                    {readyPorkBadge}
+                    {aboutToBurnCount > 0 && mobileTab !== 'grill' ? aboutToBurnCount : readyPorkBadge}
                   </span>
                 </button>
 

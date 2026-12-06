@@ -1,15 +1,32 @@
-import { MenuItemId } from '../data/menu';
+import { DrinkId, MenuItemId } from '../data/menu';
 import { GridPoint, PathGrid, buildCustomerWaypoints } from './pathfinding';
 
-export type StaffRole = 'assistant_chef' | 'waiter' | 'cashier';
+export type StaffRole = 'assistant_chef' | 'waiter' | 'janitor';
+export type LegacyStaffRole = StaffRole | 'cashier';
+export type StaffLevel = 1 | 2 | 3 | 4 | 5;
 export type WaiterFsmState = 'IDLE' | 'CLEAN_TABLE' | 'SERVE_ORDER';
+
+export function normalizeStaffRole(role: string): StaffRole {
+  if (role === 'cashier' || role === 'janitor') return 'janitor';
+  if (role === 'waiter') return 'waiter';
+  return 'assistant_chef';
+}
+
+export function clampStaffLevel(level: number): StaffLevel {
+  const n = Math.round(level);
+  if (n <= 1) return 1;
+  if (n >= 5) return 5;
+  return n as StaffLevel;
+}
 
 export interface StaffRoleDefinition {
   role: StaffRole;
   name: string;
+  roleBadge: string;
+  emoji: string;
   dailySalary: number;
   hireCost: number;
-  upgradeCosts: [number, number]; // [Lv1->Lv2, Lv2->Lv3]
+  upgradeCosts: [number, number, number, number]; // Lv1->2, Lv2->3, Lv3->4, Lv4->5
   shortEffect: string;
   description: string;
   shirtColor: string;
@@ -19,52 +36,59 @@ export interface StaffRoleDefinition {
 export const STAFF_CATALOG: Record<StaffRole, StaffRoleDefinition> = {
   assistant_chef: {
     role: 'assistant_chef',
-    name: 'Phụ bếp',
+    name: 'Nhân viên Nấu nướng',
+    roleBadge: 'Đứng bếp',
+    emoji: '🍳',
     dailySalary: 180_000,
     hireCost: 180_000,
-    upgradeCosts: [350_000, 700_000],
-    shortEffect: 'Tự gắp sườn Vàng thơm (65–75%) & đặt sườn mới',
+    upgradeCosts: [300_000, 550_000, 900_000, 1_400_000],
+    shortEffect: 'Tự đặt sườn lên vỉ trống & gắp sườn Vàng thơm vào khay',
     description:
-      'Đứng cạnh bếp than, tự động gắp sườn chín vào khay giữ nóng chống cháy và đặt sườn mới khi vỉ trống.',
+      'Đứng cạnh bếp than, chủ động đặt sườn mới khi vỉ trống và tự gắp sườn đúng vùng Vàng thơm vào khay trước khi cháy (tốc độ tăng theo Lv1→Lv5).',
     shirtColor: '#EA580C',
     hatColor: '#FFFFFF',
   },
   waiter: {
     role: 'waiter',
-    name: 'Chạy bàn',
+    name: 'Nhân viên Phục vụ',
+    roleBadge: 'Chạy bàn',
+    emoji: '🍽️',
     dailySalary: 200_000,
     hireCost: 200_000,
-    upgradeCosts: [400_000, 800_000],
-    shortEffect: 'Tự chạy A* bưng dĩa cơm đã lắp sẵn ra bàn',
+    upgradeCosts: [350_000, 600_000, 950_000, 1_500_000],
+    shortEffect: 'Tìm đường A* giao cơm + nước · Lv3+ tự lắp đơn cơ bản',
     description:
-      'Vận hành máy trạng thái IDLE -> SERVE_ORDER di chuyển bằng A* để giao dĩa cơm từ quầy tới khách.',
+      'Dùng thuật toán A* mang dĩa cơm + nước ngọt ra bàn. Từ Lv3 trở lên có thể tự lắp & giao luôn các đơn cơ bản khi rảnh!',
     shirtColor: '#1F5E55',
     hatColor: '#FCD34D',
   },
-  cashier: {
-    role: 'cashier',
-    name: 'Thu ngân',
-    dailySalary: 220_000,
-    hireCost: 220_000,
-    upgradeCosts: [450_000, 900_000],
-    shortEffect: 'Tính tiền nhanh (+10% tốc độ quay vòng bàn / cấp)',
+  janitor: {
+    role: 'janitor',
+    name: 'Nhân viên Dọn dẹp',
+    roleBadge: 'Tạp vụ',
+    emoji: '🧹',
+    dailySalary: 170_000,
+    hireCost: 170_000,
+    upgradeCosts: [280_000, 500_000, 820_000, 1_250_000],
+    shortEffect: 'Tuần tra A* dọn bàn bẩn siêu tốc & cộng điểm hài lòng',
     description:
-      'Trực tại quầy kính để thu tiền tự động ngay khi khách ăn xong, giúp bàn trống nhanh hơn.',
-    shirtColor: '#7C3AED',
-    hatColor: '#FDE68A',
+      'Chuyên tuần tra mặt bằng bằng A*, ưu tiên xử lý ngay các bàn có dĩa bẩn để giải phóng ghế trống cực nhanh và cộng nhẹ danh tiếng hài lòng.',
+    shirtColor: '#0284C7',
+    hatColor: '#E0F2FE',
   },
 };
 
 export const STAFF_ROLES_LIST: StaffRoleDefinition[] = [
   STAFF_CATALOG.assistant_chef,
   STAFF_CATALOG.waiter,
-  STAFF_CATALOG.cashier,
+  STAFF_CATALOG.janitor,
 ];
 
 export interface ReadyPlateOrder {
   id: string;
   customerId: string;
   items: MenuItemId[];
+  drink: DrinkId | null;
   assignedWaiterId: string | null;
 }
 
@@ -72,7 +96,7 @@ export interface StaffMemberEntity {
   id: string;
   role: StaffRole;
   name: string;
-  level: 1 | 2 | 3;
+  level: StaffLevel;
   dailySalary: number;
   // Runtime simulation fields (mutated at 60fps in-place)
   x: number;
@@ -83,6 +107,8 @@ export interface StaffMemberEntity {
   cleaningTableId: string | null;
   carryingOrderId: string | null;
   carryingItems: MenuItemId[] | null;
+  carryingDrink: DrinkId | null;
+  workProgress: number; // 0..1 action progress bar
   path: GridPoint[];
   pathIndex: number;
   actionCooldown: number;
@@ -90,9 +116,9 @@ export interface StaffMemberEntity {
 }
 
 export function getStaffUpgradeCost(member: StaffMemberEntity): number | null {
-  if (member.level >= 3) return null;
-  const def = STAFF_CATALOG[member.role];
-  return def.upgradeCosts[member.level - 1];
+  if (member.level >= 5) return null;
+  const def = STAFF_CATALOG[normalizeStaffRole(member.role)];
+  return def.upgradeCosts[member.level - 1] ?? null;
 }
 
 export function computeTotalDailyPayroll(staff: StaffMemberEntity[]): number {
@@ -100,13 +126,13 @@ export function computeTotalDailyPayroll(staff: StaffMemberEntity[]): number {
 }
 
 /**
- * Total table-turnover speed boost from hired Cashiers (+10% per cashier level).
+ * Total table-turnover speed boost from hired Janitors (+8% per level).
  */
 export function computeCashierTurnoverMultiplier(staff: StaffMemberEntity[]): number {
   const totalLevels = staff
-    .filter((s) => s.role === 'cashier')
+    .filter((s) => normalizeStaffRole(s.role) === 'janitor')
     .reduce((sum, s) => sum + s.level, 0);
-  return 1 + totalLevels * 0.1;
+  return 1 + totalLevels * 0.08;
 }
 
 /**
@@ -145,23 +171,26 @@ export function getStaffHomePositions(params: {
 
   let chefIdx = 0;
   let waiterIdx = 0;
-  let cashierIdx = 0;
+  let janitorIdx = 0;
 
   return staff.map((s) => {
+    const normalizedRole = normalizeStaffRole(s.role);
     let home: GridPoint;
-    if (s.role === 'assistant_chef') {
+    if (normalizedRole === 'assistant_chef') {
       home = findWalkableNear(grillPos.x + chefIdx, grillPos.y + 2);
       chefIdx += 1;
-    } else if (s.role === 'waiter') {
+    } else if (normalizedRole === 'waiter') {
       home = findWalkableNear(counterPos.x + 1 + waiterIdx, counterPos.y + 2);
       waiterIdx += 1;
     } else {
-      home = findWalkableNear(counterPos.x + cashierIdx, counterPos.y + 2);
-      cashierIdx += 1;
+      home = findWalkableNear(counterPos.x + janitorIdx + 2, counterPos.y + 3);
+      janitorIdx += 1;
     }
 
     return {
       ...s,
+      role: normalizedRole,
+      level: clampStaffLevel(s.level),
       x: home.x,
       y: home.y,
       homeX: home.x,
@@ -170,6 +199,8 @@ export function getStaffHomePositions(params: {
       cleaningTableId: null,
       carryingOrderId: null,
       carryingItems: null,
+      carryingDrink: null,
+      workProgress: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.4,

@@ -6,6 +6,7 @@ export type FurnitureId =
   | 'grill_1'
   | 'grill_3'
   | 'rice_cabinet'
+  | 'drink_fridge'
   | 'trash'
   | 'fan'
   | 'ac'
@@ -151,6 +152,23 @@ export const FURNITURE_CATALOG: Record<FurnitureId, FurnitureDefinition> = {
     warmingTrayBonus: 2,
     grillSlotCount: 0,
     accentColor: '#64748B',
+  },
+  drink_fridge: {
+    id: 'drink_fridge',
+    name: 'Tủ lạnh nước ngọt',
+    category: 'kitchen_seating',
+    cost: 450_000,
+    baseWidth: 1,
+    baseHeight: 1,
+    description: 'Tủ mát kính đứng trưng bày Trà đá, Nước suối, Coca, 7Up, Sprite và Sting Dâu.',
+    effectSummary: '+30 sức chứa nước · +8 điểm Thẩm Mỹ',
+    ambiancePoints: 8,
+    patienceBonus: 0,
+    tipRateBonus: 0,
+    tableTipBonus: 0,
+    warmingTrayBonus: 0,
+    grillSlotCount: 0,
+    accentColor: '#0284C7',
   },
   trash: {
     id: 'trash',
@@ -320,6 +338,7 @@ export interface ShopEffectsSummary {
   totalPatienceBonus: number;
   altarTipRateBonus: number;
   extraWarmingTrayCapacity: number;
+  extraDrinkCapacity: number;
   tableCount: number;
   grillSlotCount: number;
 }
@@ -502,6 +521,7 @@ export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSum
   let amenityPatienceBonus = 0;
   let altarTipRateBonus = 0;
   let extraWarmingTrayCapacity = 0;
+  let extraDrinkCapacity = 0;
   let tableCount = 0;
   let grillSlotCount = 0;
 
@@ -513,6 +533,9 @@ export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSum
     altarTipRateBonus += def.tipRateBonus;
     if (item.type === 'rice_cabinet' && !item.isMainCounter) {
       extraWarmingTrayCapacity += def.warmingTrayBonus;
+    }
+    if (item.type === 'drink_fridge' && item.id !== 'fridge-main') {
+      extraDrinkCapacity += 30;
     }
     if (def.isTable) {
       tableCount += 1;
@@ -535,6 +558,7 @@ export function computeShopEffects(items: PlacedFurnitureItem[]): ShopEffectsSum
     totalPatienceBonus: amenityPatienceBonus + ambiancePatienceBonus,
     altarTipRateBonus,
     extraWarmingTrayCapacity,
+    extraDrinkCapacity,
     tableCount,
     grillSlotCount,
   };
@@ -561,6 +585,15 @@ export function createInitialPlacedFurniture(): PlacedFurnitureItem[] {
       rotation: 0,
       purchaseCost: FURNITURE_CATALOG.rice_cabinet.cost,
       isMainCounter: true,
+    },
+    {
+      id: 'fridge-main',
+      type: 'drink_fridge',
+      label: 'Tủ lạnh nước ngọt',
+      x: 5,
+      y: 1,
+      rotation: 0,
+      purchaseCost: FURNITURE_CATALOG.drink_fridge.cost,
     },
     {
       id: 'grill-station-main',
