@@ -6,6 +6,7 @@ import {
   BackgroundBranchReport,
   BranchId,
   BranchRuntimeData,
+  STARTER_BRANCH_ID,
   computeBackgroundBranchReport,
   computeBranchDailyRent,
   createInitialBranchesMap,
@@ -131,10 +132,16 @@ import {
 import { soundEngine } from '../engine/sound';
 import {
   SavePayloadV1,
+  buildSavePayload,
   clearGameStorage,
   readStoredTutorialFlag,
   saveGameToStorage,
 } from '../utils/saveSystem';
+import {
+  CloudUserSummary,
+  computeMaxBeautyScore,
+  upsertCloudProgress,
+} from '../lib/supabase';
 
 export type GamePhase =
   | 'TITLE_MENU'
@@ -244,7 +251,11 @@ export interface GameStoreState {
   speed: GameSpeed;
   muted: boolean;
 
-  // Phase 4: Multi-Branch Saigon Chain
+  // Phase 4: Multi-Branch Saigon Chain & Cloud Account
+  shopName: string;
+  cloudUser: CloudUserSummary | null;
+  isGuestMode: boolean;
+  cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   activeBranchId: BranchId;
   branches: Record<BranchId, BranchRuntimeData>;
 
@@ -432,6 +443,10 @@ export interface GameStoreState {
   petFatDog: () => void;
   unlockCatSkin: (skinId: string) => boolean;
   equipCatSkin: (targetId: 'owner' | string, skinId: string) => void;
+  setShopName: (name: string) => void;
+  setCloudUser: (user: CloudUserSummary | null) => void;
+  enterGuestMode: (shopName?: string) => void;
+  syncCloudNow: () => Promise<boolean>;
 
   // 60fps Engine Tick
   stepSimulation: (dt: number) => void;
@@ -747,7 +762,7 @@ function createInitialDayStats(
   cash: number,
   reputation: number,
   expansionLevel: ExpansionLevel = 1,
-  branchId: BranchId = 'xom_chieu',
+  branchId: BranchId = STARTER_BRANCH_ID,
 ): DayStats {
   return {
     revenue: 0,
@@ -839,6 +854,9 @@ function computeServeRewards(params: {
   if (missingWantedDrink) tipRaw *= 0.75;
   if (state.upgrades.includes('honey_marinade')) tipRaw *= 1.15;
   if (effects.ambianceTipBonus > 0) tipRaw *= 1 + effects.ambianceTipBonus;
+  if (branchDef.highAmbianceTipBonus && state.ambiancePoints >= 50) {
+    tipRaw *= 1 + branchDef.highAmbianceTipBonus;
+  }
   if (mkt.tipMultiplierBonus > 0) tipRaw *= 1 + mkt.tipMultiplierBonus;
   if (table?.variant === 'table_vintage') tipRaw *= 1.15;
 
@@ -933,7 +951,7 @@ function recomputeSpecialCombo(
   expansionLevel: ExpansionLevel,
   marketingEffects: MarketingEffectsSummary,
   reputation: number,
-  branchId: BranchId = 'xom_chieu',
+  branchId: BranchId = STARTER_BRANCH_ID,
 ): number {
   const tier = getExpansionTier(expansionLevel);
   const branch = BRANCHES[branchId];
@@ -1094,7 +1112,7 @@ function directOwnerCat(
 }
 
 const initialBranches = createInitialBranchesMap();
-const initialFurniture = initialBranches.xom_chieu.furniture;
+const initialFurniture = initialBranches[STARTER_BRANCH_ID].furniture;
 const initialDerived = deriveShopLayout(
   INITIAL_SHOP_LAYOUT.gridWidth,
   INITIAL_SHOP_LAYOUT.gridHeight,
@@ -1113,7 +1131,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   speed: 1,
   muted: false,
 
-  activeBranchId: 'xom_chieu',
+  shopName: 'Cơm Tấm Sài Gòn',
+  cloudUser: null,
+  isGuestMode: true,
+  cloudSyncStatus: 'idle',
+  activeBranchId: STARTER_BRANCH_ID,
   branches: initialBranches,
 
   expansionLevel: 1,
@@ -1151,7 +1173,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     1,
     initialMarketing,
     ECONOMY_CONFIG.startingReputation,
-    'xom_chieu',
+    STARTER_BRANCH_ID,
   ),
 
   inventory: getStarterInventory(),
@@ -1213,7 +1235,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   startGame: () => {
     soundEngine.playUpgradeOrSummary();
     const freshBranches = createInitialBranchesMap();
-    const freshFurniture = freshBranches.xom_chieu.furniture;
+    const freshFurniture = freshBranches[STARTER_BRANCH_ID].furniture;
     const derived = deriveShopLayout(
       INITIAL_SHOP_LAYOUT.gridWidth,
       INITIAL_SHOP_LAYOUT.gridHeight,
@@ -1227,7 +1249,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       phase: 'MORNING_PREP',
       speed: 1,
-      activeBranchId: 'xom_chieu',
+      activeBranchId: STARTER_BRANCH_ID,
       branches: freshBranches,
       expansionLevel: 1,
       shopTier: 0,
@@ -1263,7 +1285,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         1,
         marketing,
         ECONOMY_CONFIG.startingReputation,
-        'xom_chieu',
+        STARTER_BRANCH_ID,
       ),
       inventory: getStarterInventory(),
       drinkInventory: getStarterDrinkInventory(),
@@ -1287,7 +1309,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ECONOMY_CONFIG.startingCash,
         ECONOMY_CONFIG.startingReputation,
         1,
-        'xom_chieu',
+        STARTER_BRANCH_ID,
       ),
       ownerLevel: 1,
       ownerXp: 0,
@@ -1465,6 +1487,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       reviewerSpawnTimer: 24,
       shipperSpawnTimer: 12,
       day: saveData.day,
+      shopName: saveData.shopName ?? get().shopName,
       cash: saveData.money,
       reputation: saveData.stars,
       upgrades: [...saveData.upgrades],
@@ -2883,13 +2906,50 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const currentBranch = state.branches[branchId];
     if (!def || !currentBranch || currentBranch.unlocked) return false;
 
+    const savedBranches = snapshotActiveBranch(state);
+    const currentUnlockedCount = Object.values(savedBranches).filter((b) => b.unlocked).length;
+    const maxBeauty = computeMaxBeautyScore(savedBranches, state.ambiancePoints);
+
+    if (state.ownerLevel < def.minLevel) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Cần đạt LV.${def.minLevel} để mở ${def.name}.`,
+        },
+      });
+      return false;
+    }
+    if (currentUnlockedCount < def.minBranchesUnlocked) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Cần mở ${def.minBranchesUnlocked} chi nhánh trước khi mở ${def.name}.`,
+        },
+      });
+      return false;
+    }
+    if (def.minAmbiance && maxBeauty < def.minAmbiance) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'warning',
+          message: `Cần đạt Thẩm mỹ ≥ ${def.minAmbiance} để mở ${def.name}.`,
+        },
+      });
+      return false;
+    }
     if (state.reputation < def.minReputation) {
       soundEngine.playError();
       set({
         feedback: {
           id: nextFeedbackId++,
           tone: 'warning',
-          message: `Cần đạt danh tiếng ≥ ${def.minReputation.toFixed(1)}★ để khai trương chi nhánh ${def.name}.`,
+          message: `Cần danh tiếng ≥ ${def.minReputation.toFixed(1)}★ để mở ${def.name}.`,
         },
       });
       return false;
@@ -2900,13 +2960,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         feedback: {
           id: nextFeedbackId++,
           tone: 'error',
-          message: `Chưa đủ ngân quỹ khai trương ${def.name} (cần ${formatVND(def.unlockCost)}).`,
+          message: `Chưa đủ vốn mở ${def.name} (${formatVND(def.unlockCost)}).`,
         },
       });
       return false;
     }
 
-    const savedBranches = snapshotActiveBranch(state);
     const nextBranches: Record<BranchId, BranchRuntimeData> = {
       ...savedBranches,
       [branchId]: {
@@ -2943,9 +3002,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       feedback: {
         id: nextFeedbackId++,
         tone: 'success',
-        message: `Khai trương chi nhánh mới: ${def.name} (${def.district})! Bạn có thể chuyển sang đứng bếp hoặc thuê Quản lý.`,
+        message: `Đã khai trương ${def.name}!`,
       },
     });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
     return true;
   },
 
@@ -3269,7 +3330,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           achievementToasts: state.achievementToasts,
           pendingLevelUpRewards: state.pendingLevelUpRewards,
         },
-        { xpGained: XP_REWARDS.goldenPorkPickup, goldenPork: 1 },
+        {
+          xpGained:
+            XP_REWARDS.goldenPorkPickup +
+            (BRANCHES[state.activeBranchId].goldenPorkXpBonus ?? 0),
+          goldenPork: 1,
+        },
       );
 
       const ownerCollectGrill = directOwnerCat(
@@ -3529,7 +3595,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         achievementToasts: state.achievementToasts,
         pendingLevelUpRewards: state.pendingLevelUpRewards,
       },
-      { xpGained: XP_REWARDS.goldenPorkPickup * collected, goldenPork: collected },
+      {
+        xpGained:
+          (XP_REWARDS.goldenPorkPickup +
+            (BRANCHES[state.activeBranchId].goldenPorkXpBonus ?? 0)) *
+          collected,
+        goldenPork: collected,
+      },
     );
 
     const gAnchor = state.grills[goldenIndices[0]] ?? state.grills[0];
@@ -4469,6 +4541,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     });
     saveGameToStorage(get());
+    void get().syncCloudNow();
     return true;
   },
 
@@ -4498,6 +4571,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         },
       });
       saveGameToStorage(get());
+      void get().syncCloudNow();
       return;
     }
 
@@ -4516,6 +4590,52 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       },
     });
     saveGameToStorage(get());
+    void get().syncCloudNow();
+  },
+
+  setShopName: (name) => {
+    const clean = name.trim().slice(0, 40) || 'Cơm Tấm Sài Gòn';
+    const currentUser = get().cloudUser;
+    set({
+      shopName: clean,
+      cloudUser: currentUser ? { ...currentUser, shopName: clean } : null,
+    });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+  },
+
+  setCloudUser: (user) => {
+    if (!user) {
+      set({ cloudUser: null, isGuestMode: true, cloudSyncStatus: 'idle' });
+      return;
+    }
+    const clean = user.shopName.trim().slice(0, 40) || get().shopName;
+    set({
+      cloudUser: { ...user, shopName: clean },
+      shopName: clean,
+      isGuestMode: false,
+      cloudSyncStatus: 'synced',
+    });
+    saveGameToStorage(get());
+  },
+
+  enterGuestMode: (shopName) => {
+    const clean = (shopName ?? get().shopName).trim().slice(0, 40) || 'Quán Khách Sài Gòn';
+    set({
+      isGuestMode: true,
+      shopName: clean,
+    });
+    saveGameToStorage(get());
+  },
+
+  syncCloudNow: async () => {
+    const state = get();
+    if (!state.cloudUser) return false;
+    set({ cloudSyncStatus: 'syncing' });
+    const payload = buildSavePayload(get());
+    const res = await upsertCloudProgress(state.cloudUser, payload);
+    set({ cloudSyncStatus: res.ok ? 'synced' : 'error' });
+    return res.ok;
   },
 
   buyUpgrade: (upgradeId) => {
@@ -5451,8 +5571,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const expansionTraffic = 1 + tierInfo.walkInBonus;
       const marketingTraffic = 1 + mkt.customerBonus;
       const branchDef = BRANCHES[state.activeBranchId];
+      const isEveningRush = state.gameMinutes >= 17 * 60 + 30;
+      const eveningMult =
+        isEveningRush && branchDef.eveningPeakTrafficBonus
+          ? 1 + branchDef.eveningPeakTrafficBonus
+          : 1;
       const dineInTraffic =
-        state.dailyEvent.dineInTrafficMultiplier * branchDef.trafficMultiplier;
+        state.dailyEvent.dineInTrafficMultiplier *
+        branchDef.trafficMultiplier *
+        eveningMult;
+      const branchOrderOpts = {
+        drinkChanceBonus: branchDef.drinkOrderChanceBonus,
+        icedTeaRegularBias: branchDef.icedTeaRegularBias,
+      };
 
       // 3a. Dine-in customers
       state.spawnTimer -= dt;
@@ -5488,6 +5619,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             state.day,
             state.specialComboChance,
             persona,
+            branchOrderOpts,
           );
           const maxPatience = (isPeak ? 55 : 64) * patienceMultiplier;
           const seatTile = table.seatTile ?? {
@@ -5540,10 +5672,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       // 3b. Shipper Công Nghệ (does not consume dining tables!)
+      const shipperBranchMult =
+        branchDef.shipperMultiplier +
+        (isPeak ? (branchDef.peakShipperBonus ?? 0) : 0);
       state.shipperSpawnTimer -=
-        dt *
-        state.dailyEvent.shipperTrafficMultiplier *
-        branchDef.shipperMultiplier;
+        dt * state.dailyEvent.shipperTrafficMultiplier * shipperBranchMult;
       if (state.shipperSpawnTimer <= 0) {
         const activeShippers = state.customers.filter(
           (c) => c.isTakeout && c.status !== 'leaving',
@@ -5566,6 +5699,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             state.day,
             state.specialComboChance,
             persona,
+            branchOrderOpts,
           );
           const maxPatience = 57 * patienceMultiplier;
           const entryPath = buildCustomerWaypoints(
@@ -5939,6 +6073,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         nextDayReviewerBoost: nextReviewerBoost,
       });
       saveGameToStorage(get());
+      void get().syncCloudNow();
       return;
     }
 
@@ -6048,3 +6183,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 }));
+
+useGameStore.subscribe((state, prevState) => {
+  if (state.ownerLevel > prevState.ownerLevel) {
+    saveGameToStorage(state);
+    if (state.cloudUser) {
+      void state.syncCloudNow();
+    }
+  }
+});

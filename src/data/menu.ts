@@ -744,23 +744,38 @@ const ORDER_NOTES = {
   simple: 'Ăn đơn giản vậy thôi, cảm ơn quán.',
 };
 
+export interface RandomOrderOptions {
+  drinkChanceBonus?: number;
+  icedTeaRegularBias?: boolean;
+}
+
 export function generateRandomOrder(
   day: number,
   specialComboChance = 0.15,
   persona?: CustomerPersona,
+  options?: RandomOrderOptions,
 ): {
   items: MenuItemId[];
   drink: DrinkId | null;
   note: string;
   isSpecialCombo: boolean;
 } {
-  // 45-60% of customers also order a Vietnamese soft drink or iced tea
+  const drinkChance = Math.min(
+    0.92,
+    0.52 + (options?.drinkChanceBonus ?? 0) + (options?.icedTeaRegularBias ? 0.2 : 0),
+  );
   const orderedDrink: DrinkId | null =
-    Math.random() < 0.52
-      ? DRINK_IDS[Math.floor(Math.random() * DRINK_IDS.length)]
+    Math.random() < drinkChance
+      ? options?.icedTeaRegularBias && Math.random() < 0.55
+        ? 'tra_da'
+        : DRINK_IDS[Math.floor(Math.random() * DRINK_IDS.length)]
       : null;
 
-  if (Math.random() < Math.min(0.8, Math.max(0.15, specialComboChance))) {
+  const effectiveSpecialChance = options?.icedTeaRegularBias
+    ? specialComboChance * 0.65
+    : specialComboChance;
+
+  if (Math.random() < Math.min(0.8, Math.max(0.12, effectiveSpecialChance))) {
     const line =
       persona?.saigonLines[
         Math.floor(Math.random() * persona.saigonLines.length)

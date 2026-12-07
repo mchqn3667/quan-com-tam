@@ -11,8 +11,14 @@ import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { DRINK_CATALOG, MENU_ITEMS } from './data/menu';
+import {
+  fetchCloudSave,
+  pickNewestSave,
+  supabase,
+  upsertCloudProgress,
+} from './lib/supabase';
 import { useGameStore } from './store/useGameStore';
-import { loadGameFromStorage } from './utils/saveSystem';
+import { buildSavePayload, loadGameFromStorage } from './utils/saveSystem';
 
 export default function App() {
   const phase = useGameStore((s) => s.phase);
@@ -27,6 +33,47 @@ export default function App() {
   const setMobileTab = useGameStore((s) => s.setMobileTab);
   const achievementToasts = useGameStore((s) => s.achievementToasts);
   const dismissAchievementToast = useGameStore((s) => s.dismissAchievementToast);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        const user = data.session?.user;
+        if (!mounted || !user) return;
+        const metaName =
+          typeof user.user_metadata?.shop_name === 'string'
+            ? user.user_metadata.shop_name
+            : undefined;
+        const cloudRes = await fetchCloudSave(user.id);
+        if (!mounted) return;
+        const st = useGameStore.getState();
+        const localPayload = loadGameFromStorage() ?? buildSavePayload(st);
+        const winner = pickNewestSave(localPayload, cloudRes.save);
+        const finalName =
+          (winner === 'cloud'
+            ? cloudRes.shopName ?? metaName ?? st.shopName
+            : st.shopName || cloudRes.shopName || metaName) || 'Cơm Tấm Sài Gòn';
+        const summary = {
+          id: user.id,
+          email: user.email ?? '',
+          shopName: finalName,
+        };
+        st.setCloudUser(summary);
+        if (winner === 'cloud' && cloudRes.save && st.phase !== 'TITLE_MENU') {
+          st.loadFromSave({ ...cloudRes.save, shopName: finalName });
+        } else {
+          await upsertCloudProgress(summary, localPayload);
+        }
+      })
+      .catch(() => {
+        // Stay gracefully in Offline Guest Mode
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (achievementToasts.length === 0) return;
@@ -181,7 +228,7 @@ export default function App() {
               >
                 {seatedCustomers.length === 0 ? (
                   <div className="flex w-full items-center justify-center text-xs font-medium text-[#C7BAA5]">
-                    Chưa có khách ngồi đợi — đặt sườn lên bếp than sẵn sàng!
+                    Chưa có khách · Nướng sẵn sườn!
                   </div>
                 ) : (
                   seatedCustomers.map((c) => {
@@ -215,7 +262,7 @@ export default function App() {
                           <span className="inline-flex items-center gap-1 truncate text-[#FCD34D]">
                             {isLocked && (
                               <span className="rounded bg-[#EA580C] px-1 text-[8px] font-extrabold text-white">
-                                ĐANG LÀM
+                                KHÓA
                               </span>
                             )}
                             <span>{loc}</span>
@@ -270,8 +317,8 @@ export default function App() {
                   />
                   <span className="truncate">
                     {mobileTab !== 'grill' && aboutToBurnCount > 0
-                      ? `⚠️ ${aboutToBurnCount} sắp cháy`
-                      : 'Bếp Than & Khay'}
+                      ? `⚠️ ${aboutToBurnCount} cháy!`
+                      : 'Bếp Than'}
                   </span>
                   <span
                     className={`inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold ${
@@ -301,7 +348,7 @@ export default function App() {
                   }`}
                 >
                   <Utensils className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Trạm Lắp Dĩa</span>
+                  <span className="truncate">Lắp Dĩa</span>
                   <span
                     className={`inline-flex min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono-num text-[11px] font-extrabold ${
                       waitingOrdersBadge > 0
@@ -363,7 +410,7 @@ export default function App() {
               <div className="flex items-center gap-2 min-w-0">
                 <Trophy className="h-4 w-4 shrink-0 text-[#FCD34D]" aria-hidden="true" />
                 <span className="truncate font-bold">
-                  🏆 Đạt thành tích: {toast.badge} {toast.title}
+                  {toast.badge} {toast.title}
                 </span>
               </div>
               <button

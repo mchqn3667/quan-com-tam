@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react';
 import {
   Cat,
+  Cloud,
+  HelpCircle,
   MapPin,
+  Medal,
   Pause,
   Play,
   Settings,
@@ -16,19 +19,23 @@ import { BRANCHES } from '../data/branches';
 import { getXpRequiredForLevel } from '../data/levels';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
+import { AuthModal } from './AuthModal';
 import { ChainModal } from './ChainModal';
+import { LeaderboardModal } from './LeaderboardModal';
 import { QuestModal } from './QuestModal';
 import { SettingsModal } from './SettingsModal';
 import { SkinModal } from './SkinModal';
 
+type OverlayKind = 'chain' | 'quest' | 'settings' | 'skin' | 'leaderboard' | 'auth' | null;
+
 export function TopHud() {
-  const [chainOpen, setChainOpen] = useState(false);
-  const [questOpen, setQuestOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [skinOpen, setSkinOpen] = useState(false);
-  const wasPlayingOnSkinOpen = useRef(false);
+  const [overlay, setOverlay] = useState<OverlayKind>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const wasPlayingRef = useRef(false);
 
   const day = useGameStore((s) => s.day);
+  const shopName = useGameStore((s) => s.shopName);
+  const cloudUser = useGameStore((s) => s.cloudUser);
   const ownerLevel = useGameStore((s) => s.ownerLevel);
   const ownerXp = useGameStore((s) => s.ownerXp);
   const dailyQuests = useGameStore((s) => s.dailyQuests);
@@ -51,20 +58,22 @@ export function TopHud() {
   const setSpeed = useGameStore((s) => s.setSpeed);
   const toggleMute = useGameStore((s) => s.toggleMute);
 
-  const handleOpenSkin = () => {
-    wasPlayingOnSkinOpen.current = phase === 'PLAYING';
-    if (phase === 'PLAYING') {
-      autoPauseOnBlur();
+  const openModal = (kind: Exclude<OverlayKind, null>) => {
+    if (overlay === null) {
+      wasPlayingRef.current = phase === 'PLAYING';
+      if (phase === 'PLAYING') {
+        autoPauseOnBlur();
+      }
     }
-    setSkinOpen(true);
+    setOverlay(kind);
   };
 
-  const handleCloseSkin = () => {
-    setSkinOpen(false);
-    if (wasPlayingOnSkinOpen.current && useGameStore.getState().phase === 'PAUSED') {
+  const closeModal = () => {
+    setOverlay(null);
+    if (wasPlayingRef.current && useGameStore.getState().phase === 'PAUSED') {
       togglePause();
     }
-    wasPlayingOnSkinOpen.current = false;
+    wasPlayingRef.current = false;
   };
 
   const isPaused = phase === 'PAUSED';
@@ -79,28 +88,28 @@ export function TopHud() {
 
   return (
     <>
-      {/* Mobile (< 768px) Compact 1-Row Top HUD (h-11 = 44px) */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[#3A3129] bg-[#1C1815] px-2 text-[#F6F1E7] md:hidden">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      {/* Mobile (< 768px) Compact 1-Row Top HUD */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[#3A3129] bg-[#1C1815] px-1.5 text-[#F6F1E7] md:hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           <button
             type="button"
             data-tutorial-target="hud-chain"
-            onClick={() => setChainOpen(true)}
-            className="inline-flex h-8 min-w-0 max-w-[78px] shrink items-center gap-1 rounded-md border border-[#4A3F35] bg-[#27211D] px-1.5 text-[11px] font-bold text-[#FCD34D]"
-            title={`${activeBranch.name} · Mở Bản đồ Chuỗi`}
+            onClick={() => openModal('chain')}
+            className="inline-flex h-8 min-w-0 max-w-[74px] shrink items-center gap-1 rounded-md border border-[#4A3F35] bg-[#27211D] px-1.5 text-[10px] font-bold text-[#FCD34D]"
+            title={`${activeBranch.name} (${unlockedCount}/8)`}
           >
             <MapPin className="h-3 w-3 shrink-0 text-[#FB923C]" aria-hidden="true" />
-            <span className="truncate">{activeBranch.name.replace('Đường ', '')}</span>
+            <span className="truncate">{activeBranch.shortPinName}</span>
           </button>
 
           <div
             className="flex flex-col items-center rounded bg-[#2F261E] px-1.5 py-0.5 shrink-0"
-            title={`Chủ quán Level ${ownerLevel} · ${ownerXp}/${xpNeeded} XP`}
+            title={`LV.${ownerLevel} · ${ownerXp}/${xpNeeded} XP`}
           >
             <span className="font-mono-num text-[9px] font-extrabold leading-none text-[#FCD34D]">
               LV.{ownerLevel}
             </span>
-            <span className="mt-0.5 h-1 w-7 overflow-hidden rounded-full bg-[#4A3F35]">
+            <span className="mt-0.5 h-1 w-6 overflow-hidden rounded-full bg-[#4A3F35]">
               <span
                 className="block h-full bg-[#FBBF24]"
                 style={{ width: `${xpPct}%` }}
@@ -128,7 +137,7 @@ export function TopHud() {
             {ambiancePoints}
           </span>
 
-          <span className="font-mono-num text-[11px] font-bold text-[#FCD34D] whitespace-nowrap shrink-0">
+          <span className="font-mono-num text-[10px] font-bold text-[#FCD34D] whitespace-nowrap shrink-0">
             {formatGameTime(displayMinute)}
           </span>
         </div>
@@ -136,13 +145,23 @@ export function TopHud() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setQuestOpen(true)}
-            aria-label="Nhiệm vụ & Thành tích"
-            className="relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
+            onClick={() => openModal('leaderboard')}
+            aria-label="Xếp hạng"
+            title="Bảng xếp hạng Top 50"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] text-[#FCD34D]"
+          >
+            <Medal className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openModal('quest')}
+            aria-label="Nhiệm vụ"
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
           >
             <Trophy className="h-4 w-4" />
             {unclaimedCount > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[9px] font-extrabold text-white">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[15px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[9px] font-extrabold text-white">
                 {unclaimedCount}
               </span>
             )}
@@ -150,12 +169,11 @@ export function TopHud() {
 
           <button
             type="button"
-            onClick={handleOpenSkin}
-            aria-label="Đổi Skin Mèo"
-            title="Đổi Skin Mèo (12 giống)"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] text-[#FDE68A] transition-colors active:bg-[#3B2E24]"
+            onClick={() => openModal('skin')}
+            aria-label="Skin Mèo"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] text-[#FB923C]"
           >
-            <Cat className="h-4 w-4 text-[#FB923C]" />
+            <Cat className="h-4 w-4" />
           </button>
 
           <button
@@ -163,10 +181,8 @@ export function TopHud() {
             disabled={isPrep}
             onClick={togglePause}
             aria-label={isPaused ? 'Tiếp tục' : 'Tạm dừng'}
-            className={`flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] transition-colors disabled:opacity-40 ${
-              isPaused
-                ? 'bg-[#C84B24] text-white'
-                : 'bg-[#27211D] text-[#D6CBB8]'
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border border-[#3A3129] disabled:opacity-40 ${
+              isPaused ? 'bg-[#C84B24] text-white' : 'bg-[#27211D] text-[#D6CBB8]'
             }`}
           >
             {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
@@ -174,170 +190,141 @@ export function TopHud() {
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Cài đặt, Sao lưu & Hướng dẫn"
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
+            onClick={() => openModal('settings')}
+            aria-label="Cài đặt"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D]"
           >
             <Settings className="h-4 w-4" />
           </button>
         </div>
       </header>
 
-      {/* Tablet / iPad & Desktop (>= 768px) Full Top HUD */}
-      <header className="hidden flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[#3A3129] bg-[#1C1815] px-3 py-2 text-[#F6F1E7] md:flex lg:gap-x-3 lg:px-5 xl:px-6 xl:py-2.5">
-        {/* Left: Brand + Active Branch + Day & Clock */}
-        <div className="flex flex-wrap items-center gap-1.5 lg:gap-2.5 min-w-0">
-          <h1 className="hidden font-display text-lg font-bold tracking-tight text-[#F8E7C8] whitespace-nowrap shrink-0 lg:block">
-            Cơm Tấm Sài Gòn
-          </h1>
+      {/* Tablet / iPad & Desktop (>= 768px) Decluttered Top HUD */}
+      <header className="relative hidden flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[#3A3129] bg-[#1C1815] px-3 py-1.5 text-[#F6F1E7] md:flex lg:px-4 xl:px-5">
+        {/* Left: Shop Name (xl) + LV + Branch + Day & Clock */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="hidden max-w-[155px] truncate font-display text-sm font-bold text-[#F8E7C8] xl:block">
+            {shopName}
+          </span>
 
           <div
             className="flex items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2 py-1 shrink-0"
-            title={`Chủ quán Level ${ownerLevel} · ${ownerXp}/${xpNeeded} XP`}
+            title={`${ownerXp}/${xpNeeded} XP`}
           >
             <span className="font-mono-num text-xs font-extrabold text-[#FCD34D]">
               LV.{ownerLevel}
             </span>
-            <div className="flex flex-col">
-              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[#3A3129]">
-                <div
-                  className="h-full bg-[#F59E0B] transition-all"
-                  style={{ width: `${xpPct}%` }}
-                />
-              </div>
-              <span className="mt-0.5 font-mono-num text-[9px] leading-none text-[#C7BAA5]">
-                {ownerXp}/{xpNeeded} XP
-              </span>
+            <div className="h-1.5 w-11 overflow-hidden rounded-full bg-[#3A3129]">
+              <div
+                className="h-full bg-[#F59E0B] transition-all"
+                style={{ width: `${xpPct}%` }}
+              />
             </div>
           </div>
 
           <button
             type="button"
             data-tutorial-target="hud-chain"
-            onClick={() => setChainOpen(true)}
+            onClick={() => openModal('chain')}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] whitespace-nowrap shrink-0"
-            title="Mở Bản đồ Chuỗi 4 Chi nhánh Sài Gòn"
+            title={activeBranch.name}
           >
             <MapPin className="h-3.5 w-3.5 text-[#FB923C]" aria-hidden="true" />
-            <span>{activeBranch.name}</span>
+            <span>{activeBranch.shortPinName}</span>
             <span className="rounded bg-[#3A3129] px-1.5 py-0.5 font-mono-num text-[10px] text-[#F6F1E7]">
-              ({unlockedCount}/4)
+              {unlockedCount}/8
             </span>
           </button>
 
-          <div className="flex items-center gap-2 text-sm text-[#D6CBB8] whitespace-nowrap">
-            <span className="font-semibold text-[#F6F1E7] tabular-nums">Ngày {day}</span>
+          <div className="flex items-center gap-1.5 text-xs text-[#D6CBB8] whitespace-nowrap">
+            <span className="font-bold text-[#F6F1E7] tabular-nums">Ngày {day}</span>
             <span aria-hidden="true" className="text-[#786C5E]">
               ·
             </span>
-            <span className="font-mono-num text-base font-bold text-[#FCD34D]">
+            <span className="font-mono-num text-sm font-bold text-[#FCD34D]">
               {formatGameTime(displayMinute)}
             </span>
-            {isPrep ? (
-              <>
-                <span aria-hidden="true" className="text-[#786C5E]">
-                  ·
-                </span>
-                <span className="text-xs font-semibold text-[#FBBF24]">Chuẩn bị sáng</span>
-              </>
-            ) : (
-              <>
-                {peakLabel && (
-                  <>
-                    <span aria-hidden="true" className="text-[#786C5E]">
-                      ·
-                    </span>
-                    <span className="text-xs font-semibold text-[#FB923C]">
-                      Cao điểm x2
-                    </span>
-                  </>
-                )}
-                {isPowerOutageActive && (
-                  <span className="inline-flex items-center gap-1 rounded bg-[#7F1D1D] px-2 py-0.5 text-xs font-bold text-[#FECACA]">
-                    <ZapOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    Cúp điện
-                  </span>
-                )}
-              </>
+            {!isPrep && peakLabel && (
+              <span className="rounded bg-[#7C2D12] px-1.5 py-0.5 text-[10px] font-bold text-[#FDBA74]">
+                Cao điểm
+              </span>
+            )}
+            {!isPrep && isPowerOutageActive && (
+              <span className="inline-flex items-center gap-1 rounded bg-[#7F1D1D] px-1.5 py-0.5 text-[10px] font-bold text-[#FECACA]">
+                <ZapOff className="h-3 w-3" aria-hidden="true" />
+                Cúp điện
+              </span>
             )}
           </div>
         </div>
 
-        {/* Center: Shared Cash, Brand Reputation & Ambiance Score */}
-        <div className="flex flex-wrap items-center gap-4 text-sm whitespace-nowrap">
-          <div className="flex items-baseline gap-2">
-            <span className="text-xs text-[#A89B8B]">Ngân quỹ</span>
-            <span
-              className={`font-mono-num text-base font-bold ${
-                cash < 200_000 ? 'text-[#F87171]' : 'text-[#6EE7B7]'
-              }`}
-            >
-              {formatVND(cash)}
-            </span>
-          </div>
+        {/* Center: Concise Metrics (Icon + Number + 1-2 Word Keyword) */}
+        <div className="flex items-center gap-3 text-sm whitespace-nowrap">
+          <span
+            className={`font-mono-num text-sm font-extrabold lg:text-base ${
+              cash < 200_000 ? 'text-[#F87171]' : 'text-[#6EE7B7]'
+            }`}
+          >
+            {formatVND(cash)}
+          </span>
 
           <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
 
-          <div className="flex items-center gap-1.5">
-            <Star className="h-4 w-4 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
-            <span className="font-mono-num text-base font-bold text-[#FEF3C7]">
+          <div className="flex items-center gap-1">
+            <Star className="h-3.5 w-3.5 fill-[#F59E0B] text-[#F59E0B]" aria-hidden="true" />
+            <span className="font-mono-num text-sm font-bold text-[#FEF3C7]">
               {reputation.toFixed(1)}
             </span>
-            <span className="text-xs text-[#A89B8B]">/ 5.0</span>
           </div>
 
           <span aria-hidden="true" className="h-4 w-px bg-[#443A31]" />
 
-          <div
-            className="flex items-center gap-1.5 cursor-help"
-            title={`Điểm Thẩm Mỹ chi nhánh: ${ambiancePoints}đ (bao gồm +15đ Chứng nhận quán ngon Cậu Vàng 50kg) · Tỉ lệ Suất Đặc Biệt: ${Math.round(specialComboChance * 100)}% · Hệ số giá: x${activeBranch.priceMultiplier}`}
-          >
-            <Sparkles className="h-4 w-4 text-[#FBBF24]" aria-hidden="true" />
-            <span className="text-xs text-[#A89B8B]">Thẩm mỹ</span>
-            <span className="font-mono-num text-base font-bold text-[#FDE68A]">
-              {ambiancePoints}đ
+          <div className="flex items-center gap-1">
+            <Sparkles className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
+            <span className="text-xs text-[#A89B8B]">Thẩm mỹ:</span>
+            <span className="font-mono-num text-sm font-bold text-[#FDE68A]">
+              {ambiancePoints}
             </span>
-            <span className="hidden rounded bg-[#2F2822] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[#FCD34D] xl:inline-block">
-              Đặc biệt {Math.round(specialComboChance * 100)}%
-            </span>
+            <button
+              type="button"
+              onClick={() => setInfoOpen((v) => !v)}
+              aria-label="Chi tiết chỉ số quán"
+              className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-full text-[#A89B8B] hover:bg-[#2F2822] hover:text-[#FCD34D]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Right: Pause / 1x / 2x Speed Segmented Control + Mute + Settings */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right: Speed + Mute + Leaderboard + Skin + Quest + Cloud + Settings */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
-            className="flex items-center gap-1 rounded-lg border border-[#3A3129] bg-[#27211D] p-1"
+            className="flex items-center gap-0.5 rounded-lg border border-[#3A3129] bg-[#27211D] p-0.5"
             role="group"
-            aria-label="Tốc độ thời gian"
+            aria-label="Tốc độ"
           >
             <button
               type="button"
               disabled={isPrep}
               onClick={togglePause}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
-              title="Tạm dừng hoặc tiếp tục (Phím Space)"
+              className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${
+                isPaused
+                  ? 'bg-[#C84B24] text-white'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+              }`}
+              title="Tạm dừng / Tiếp tục (Space)"
             >
-              {isPaused ? (
-                <>
-                  <Play className="h-3.5 w-3.5" />
-                  <span className="hidden xs:inline sm:inline">Tiếp tục</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="h-3.5 w-3.5" />
-                  <span className="hidden xs:inline sm:inline">Tạm dừng</span>
-                </>
-              )}
+              {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
             </button>
 
             <button
               type="button"
               disabled={isPrep}
               onClick={() => setSpeed(1)}
-              className={`min-h-[38px] sm:h-8 min-w-[38px] rounded-md px-2.5 sm:px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`h-9 min-w-[34px] rounded-md px-2 font-mono-num text-xs font-bold transition-colors disabled:opacity-40 ${
                 !isPaused && !isPrep && speed === 1
                   ? 'bg-[#1F5E55] text-white'
-                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28]'
               }`}
             >
               1x
@@ -347,10 +334,10 @@ export function TopHud() {
               type="button"
               disabled={isPrep}
               onClick={() => setSpeed(2)}
-              className={`min-h-[38px] sm:h-8 min-w-[38px] rounded-md px-2.5 sm:px-3 font-mono-num text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`h-9 min-w-[34px] rounded-md px-2 font-mono-num text-xs font-bold transition-colors disabled:opacity-40 ${
                 !isPaused && !isPrep && speed === 2
                   ? 'bg-[#D4841A] text-[#1C1815]'
-                  : 'text-[#D6CBB8] hover:bg-[#352E28] hover:text-white'
+                  : 'text-[#D6CBB8] hover:bg-[#352E28]'
               }`}
             >
               2x
@@ -360,9 +347,8 @@ export function TopHud() {
           <button
             type="button"
             onClick={toggleMute}
-            aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] transition-colors hover:bg-[#352E28] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+            aria-label={muted ? 'Bật âm' : 'Tắt âm'}
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#3A3129] bg-[#27211D] text-[#D6CBB8] hover:bg-[#352E28] hover:text-white"
           >
             {muted ? (
               <VolumeX className="h-4 w-4 text-[#F87171]" />
@@ -373,25 +359,35 @@ export function TopHud() {
 
           <button
             type="button"
-            onClick={handleOpenSkin}
-            aria-label="Đổi Skin Mèo"
-            title="Tủ Skin Mèo (12 giống mèo Chibi Mochi)"
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] px-2.5 text-xs font-bold text-[#FDE68A] transition-colors hover:border-[#FBBF24] hover:bg-[#3B2E24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+            onClick={() => openModal('leaderboard')}
+            aria-label="Xếp hạng"
+            title="Bảng xếp hạng Top 50"
+            className="flex h-10 items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] px-2.5 text-xs font-bold text-[#FCD34D] hover:border-[#FBBF24] hover:bg-[#3B2E24]"
           >
-            <Cat className="h-4 w-4 text-[#FB923C]" />
-            <span className="hidden lg:inline">Skin Mèo</span>
-            <span className="lg:hidden">Skin</span>
+            <Medal className="h-4 w-4 text-[#FBBF24]" />
+            <span className="hidden xl:inline">Xếp hạng</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setQuestOpen(true)}
-            aria-label="Nhiệm vụ & Thành tích"
-            title="Nhiệm vụ hằng ngày & Thành tích toàn chuỗi"
-            className="relative flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+            onClick={() => openModal('skin')}
+            aria-label="Skin Mèo"
+            title="Tủ 12 Giống Mèo"
+            className="flex h-10 items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] px-2.5 text-xs font-bold text-[#FDE68A] hover:border-[#FBBF24] hover:bg-[#3B2E24]"
+          >
+            <Cat className="h-4 w-4 text-[#FB923C]" />
+            <span className="hidden xl:inline">Skin</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openModal('quest')}
+            aria-label="Nhiệm vụ"
+            title="Nhiệm vụ & Thành tích"
+            className="relative flex h-10 items-center gap-1.5 rounded-lg border border-[#4A3F35] bg-[#27211D] px-2.5 text-xs font-bold text-[#FCD34D] hover:border-[#D4841A] hover:bg-[#352E28]"
           >
             <Trophy className="h-4 w-4" />
-            <span className="hidden lg:inline">Nhiệm vụ</span>
+            <span className="hidden xl:inline">Nhiệm vụ</span>
             {unclaimedCount > 0 && (
               <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono-num text-[10px] font-extrabold text-white">
                 {unclaimedCount}
@@ -401,20 +397,59 @@ export function TopHud() {
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Cài đặt, Sao lưu & Hướng dẫn"
-            title="Cài đặt, Sao lưu .json & Hướng dẫn"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D] transition-colors hover:border-[#D4841A] hover:bg-[#352E28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4841A]"
+            onClick={() => openModal('auth')}
+            aria-label="Tài khoản Cloud"
+            title={cloudUser ? `Cloud: ${cloudUser.email}` : 'Tài khoản & Chế độ Khách'}
+            className={`flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors ${
+              cloudUser
+                ? 'border-[#38BDF8]/50 bg-[#0C4A6E]/50 text-[#BAE6FD] hover:bg-[#075985]/60'
+                : 'border-[#4A3F35] bg-[#27211D] text-[#D6CBB8] hover:border-[#38BDF8] hover:text-white'
+            }`}
+          >
+            <Cloud className="h-4 w-4 text-[#38BDF8]" />
+            <span className="hidden xl:inline">{cloudUser ? 'Cloud' : 'Khách'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openModal('settings')}
+            aria-label="Cài đặt"
+            title="Cài đặt & Sao lưu"
+            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#4A3F35] bg-[#27211D] text-[#FCD34D] hover:border-[#D4841A] hover:bg-[#352E28]"
           >
             <Settings className="h-4 w-4" />
           </button>
         </div>
+
+        {infoOpen && (
+          <div className="w-full rounded-lg border border-[#4A3F35] bg-[#27211D] px-3 py-1.5 text-xs text-[#E7DEC9]">
+            <strong>{activeBranch.name}</strong> ({activeBranch.perkBadge}) · Giá{' '}
+            <strong className="font-mono-num text-[#6EE7B7]">x{activeBranch.priceMultiplier}</strong> ·
+            Suất Đặc Biệt{' '}
+            <strong className="font-mono-num text-[#FCD34D]">
+              {Math.round(specialComboChance * 100)}%
+            </strong>{' '}
+            · Thẩm mỹ gồm +15 từ Cậu Vàng 50kg · XP: {ownerXp}/{xpNeeded}.
+          </div>
+        )}
       </header>
 
-      {chainOpen && <ChainModal onClose={() => setChainOpen(false)} />}
-      {questOpen && <QuestModal onClose={() => setQuestOpen(false)} />}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
-      {skinOpen && <SkinModal onClose={handleCloseSkin} />}
+      {overlay === 'chain' && <ChainModal onClose={closeModal} />}
+      {overlay === 'quest' && <QuestModal onClose={closeModal} />}
+      {overlay === 'settings' && (
+        <SettingsModal
+          onClose={closeModal}
+          onOpenAuth={() => setOverlay('auth')}
+        />
+      )}
+      {overlay === 'skin' && <SkinModal onClose={closeModal} />}
+      {overlay === 'leaderboard' && (
+        <LeaderboardModal
+          onClose={closeModal}
+          onOpenAuth={() => setOverlay('auth')}
+        />
+      )}
+      {overlay === 'auth' && <AuthModal onClose={closeModal} />}
     </>
   );
 }

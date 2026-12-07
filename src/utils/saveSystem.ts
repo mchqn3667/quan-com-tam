@@ -2,7 +2,9 @@ import {
   BRANCH_LIST,
   BranchId,
   BranchRuntimeData,
+  STARTER_BRANCH_ID,
   createInitialBranchData,
+  normalizeBranchId,
 } from '../data/branches';
 import { DAILY_EVENTS_CATALOG, DailyEventId } from '../data/events';
 import { ActiveCampaignState, BrandUpgradeId } from '../data/marketing';
@@ -43,6 +45,7 @@ export interface SavePayloadV1 {
   saveVersion: 1;
   savedAt: string;
   savedPhase: 'MORNING_PREP' | 'DAY_SUMMARY';
+  shopName?: string;
   hasCompletedTutorial?: boolean;
   day: number;
   money: number;
@@ -110,6 +113,7 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     saveVersion: SAVE_VERSION,
     savedAt: new Date().toISOString(),
     savedPhase: state.phase === 'DAY_SUMMARY' ? 'DAY_SUMMARY' : 'MORNING_PREP',
+    shopName: state.shopName,
     hasCompletedTutorial: state.hasCompletedTutorial,
     day: state.day,
     money: state.cash,
@@ -181,10 +185,11 @@ export function parseAndValidateSave(
     return { ok: false, error: 'Dữ liệu danh tiếng sao (stars) không hợp lệ.' };
   }
 
-  if (
-    typeof obj.activeBranchId !== 'string' ||
-    !VALID_BRANCH_IDS.has(obj.activeBranchId as BranchId)
-  ) {
+  const normalizedActiveBranch =
+    typeof obj.activeBranchId === 'string'
+      ? normalizeBranchId(obj.activeBranchId)
+      : null;
+  if (!normalizedActiveBranch || !VALID_BRANCH_IDS.has(normalizedActiveBranch)) {
     return { ok: false, error: 'Mã chi nhánh đang hoạt động (activeBranchId) không hợp lệ.' };
   }
 
@@ -192,7 +197,21 @@ export function parseAndValidateSave(
     return { ok: false, error: 'Thiếu dữ liệu hệ thống chi nhánh (branches).' };
   }
 
-  const rawBranches = obj.branches as Record<string, unknown>;
+  const rawBranchesInput = obj.branches as Record<string, unknown>;
+  const rawBranches: Record<string, unknown> = {};
+  for (const [rawKey, rawVal] of Object.entries(rawBranchesInput)) {
+    const mappedKey = normalizeBranchId(rawKey);
+    if (!mappedKey) continue;
+    const existing = rawBranches[mappedKey] as Record<string, unknown> | undefined;
+    const incomingUnlocked =
+      typeof rawVal === 'object' &&
+      rawVal !== null &&
+      Boolean((rawVal as Record<string, unknown>).unlocked);
+    if (!existing || (!existing.unlocked && incomingUnlocked)) {
+      rawBranches[mappedKey] = rawVal;
+    }
+  }
+
   const sanitizedBranches = {} as Record<BranchId, BranchRuntimeData>;
 
   for (const branchDef of BRANCH_LIST) {
@@ -200,7 +219,7 @@ export function parseAndValidateSave(
     if (bRaw === undefined) {
       sanitizedBranches[branchDef.id] = createInitialBranchData(
         branchDef.id,
-        branchDef.id === 'xom_chieu',
+        branchDef.id === STARTER_BRANCH_ID,
       );
       continue;
     }
@@ -272,7 +291,7 @@ export function parseAndValidateSave(
     };
   }
 
-  const activeBranchId = obj.activeBranchId as BranchId;
+  const activeBranchId = normalizedActiveBranch;
   if (!sanitizedBranches[activeBranchId].unlocked) {
     return {
       ok: false,
@@ -425,6 +444,10 @@ export function parseAndValidateSave(
       savedAt:
         typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
       savedPhase,
+      shopName:
+        typeof obj.shopName === 'string' && obj.shopName.trim().length > 0
+          ? obj.shopName.trim().slice(0, 40)
+          : undefined,
       hasCompletedTutorial:
         typeof obj.hasCompletedTutorial === 'boolean'
           ? obj.hasCompletedTutorial
