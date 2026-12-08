@@ -88,6 +88,7 @@ export function LeaderboardModal({ onClose, onOpenAuth }: LeaderboardModalProps)
   const ownerLevel = useGameStore((s) => s.ownerLevel);
   const ownerXp = useGameStore((s) => s.ownerXp);
   const ownerCatSkinId = useGameStore((s) => s.ownerCatSkinId);
+  const ownerOutfit = useGameStore((s) => s.ownerOutfit);
   const ambiancePoints = useGameStore((s) => s.ambiancePoints);
   const totalPlates = useGameStore((s) => s.careerStats.totalPlatesServed);
 
@@ -105,6 +106,7 @@ export function LeaderboardModal({ onClose, onOpenAuth }: LeaderboardModalProps)
     ownerLevel,
     ownerXp,
     ownerCatSkinId,
+    ownerOutfit,
     ambiancePoints,
     totalPlates,
     refreshTick,
@@ -180,6 +182,7 @@ export function LeaderboardModal({ onClose, onOpenAuth }: LeaderboardModalProps)
             </span>
             <CatPreviewCanvas
               skinId={ownerCatSkinId}
+              equippedOutfit={ownerOutfit}
               roleVariant="owner"
               size={38}
               expression="happy"
@@ -280,6 +283,7 @@ export function LeaderboardModal({ onClose, onOpenAuth }: LeaderboardModalProps)
                 <div className="my-1">
                   <CatPreviewCanvas
                     skinId={item.cat_skin_id}
+                    equippedOutfit={item.isLocalPlayer ? ownerOutfit : item.cat_outfit}
                     roleVariant="owner"
                     size={isFirst ? 56 : 46}
                     animated={isFirst}
@@ -316,6 +320,7 @@ export function LeaderboardModal({ onClose, onOpenAuth }: LeaderboardModalProps)
                 </span>
                 <CatPreviewCanvas
                   skinId={entry.cat_skin_id}
+                  equippedOutfit={entry.isLocalPlayer ? ownerOutfit : entry.cat_outfit}
                   roleVariant="preview"
                   size={36}
                 />

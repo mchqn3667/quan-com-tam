@@ -1,4 +1,5 @@
 import { getDefaultSkinForRole } from '../data/catSkins';
+import type { EquippedCatOutfit } from '../data/catOutfits';
 import { DrinkId, MenuItemId } from '../data/menu';
 import { GridPoint, PathGrid, buildCustomerWaypoints } from './pathfinding';
 
@@ -98,6 +99,7 @@ export interface StaffMemberEntity {
   role: StaffRole;
   name: string;
   skinId: string;
+  outfit?: EquippedCatOutfit;
   level: StaffLevel;
   dailySalary: number;
   // Runtime simulation fields (mutated at 60fps in-place)

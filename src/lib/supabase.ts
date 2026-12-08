@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { BRANCHES, BranchId, BranchRuntimeData } from '../data/branches';
+import type { EquippedCatOutfit } from '../data/catOutfits';
 import {
   BACKUP_GENERATOR_UPGRADE,
   DOUBLE_TOPPING_CABINET_UPGRADE,
@@ -91,6 +92,7 @@ export interface LeaderboardEntry {
   user_id: string;
   shop_name: string;
   cat_skin_id: string;
+  cat_outfit?: Partial<EquippedCatOutfit> | null;
   net_worth: number;
   money: number;
   level: number;
@@ -203,6 +205,7 @@ export function buildLeaderboardSnapshot(
     user_id: userId,
     shop_name: shopName,
     cat_skin_id: payload.ownerCatSkinId ?? 'orange-tabby',
+    cat_outfit: payload.ownerOutfit ?? null,
     net_worth: netWorth,
     money: Math.max(0, Math.round(payload.money)),
     level: payload.ownerLevel ?? 1,

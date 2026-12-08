@@ -6,6 +6,12 @@ import {
   createInitialBranchData,
   normalizeBranchId,
 } from '../data/branches';
+import {
+  DailyLoginState,
+  MAX_FREEZE_SHIELDS,
+  createInitialDailyLoginState,
+  isValidDateKey,
+} from '../data/dailyRewards';
 import { DAILY_EVENTS_CATALOG, DailyEventId } from '../data/events';
 import { ActiveCampaignState, BrandUpgradeId } from '../data/marketing';
 import {
@@ -22,6 +28,13 @@ import {
   getStarterInventory,
 } from '../data/menu';
 import { clampStaffLevel, normalizeStaffRole } from '../engine/staffAI';
+import {
+  CAT_OUTFIT_MAP,
+  EquippedCatOutfit,
+  FREE_CAT_OUTFIT_IDS,
+  createEmptyEquippedOutfit,
+  sanitizeEquippedOutfit,
+} from '../data/catOutfits';
 import {
   CAT_SKIN_MAP,
   FREE_CAT_SKIN_IDS,
@@ -59,6 +72,9 @@ export interface SavePayloadV1 {
   claimedAchievements?: AchievementId[];
   unlockedCatSkins?: string[];
   ownerCatSkinId?: string;
+  unlockedOutfits?: string[];
+  ownerOutfit?: EquippedCatOutfit;
+  dailyLogin?: DailyLoginState;
   activeBranchId: BranchId;
   branches: Record<BranchId, BranchRuntimeData>;
   upgrades: UpgradeId[];
@@ -132,6 +148,12 @@ export function buildSavePayload(state: GameStoreState): SavePayloadV1 {
     claimedAchievements: [...state.claimedAchievements],
     unlockedCatSkins: [...state.unlockedCatSkins],
     ownerCatSkinId: state.ownerCatSkinId,
+    unlockedOutfits: [...state.unlockedOutfits],
+    ownerOutfit: { ...state.ownerOutfit },
+    dailyLogin: {
+      ...state.dailyLogin,
+      claimedMilestones: [...state.dailyLogin.claimedMilestones],
+    },
     activeBranchId: state.activeBranchId,
     branches,
     upgrades: [...state.upgrades],
@@ -281,6 +303,7 @@ export function parseAndValidateSave(
           ...(s as unknown as BranchRuntimeData['staff'][number]),
           role: normRole,
           skinId: rawSkin,
+          outfit: s.outfit ? sanitizeEquippedOutfit(s.outfit) : createEmptyEquippedOutfit(),
           level: clampStaffLevel(Number(s.level ?? 1)),
           fsmState: 'IDLE',
           cleaningTableId: null,
@@ -447,6 +470,55 @@ export function parseAndValidateSave(
       ? obj.ownerCatSkinId
       : 'orange-tabby';
 
+  const rawUnlockedOutfits = Array.isArray(obj.unlockedOutfits)
+    ? (obj.unlockedOutfits.filter(
+        (id): id is string => typeof id === 'string' && id in CAT_OUTFIT_MAP,
+      ) as string[])
+    : [];
+  const unlockedOutfits = Array.from(
+    new Set([...FREE_CAT_OUTFIT_IDS, ...rawUnlockedOutfits]),
+  );
+  const unlockedOutfitSet = new Set(unlockedOutfits);
+  const ownerOutfit = sanitizeEquippedOutfit(obj.ownerOutfit, unlockedOutfitSet);
+
+  const defaultDaily = createInitialDailyLoginState();
+  const rawDaily =
+    typeof obj.dailyLogin === 'object' && obj.dailyLogin !== null
+      ? (obj.dailyLogin as Record<string, unknown>)
+      : null;
+  const dailyLogin: DailyLoginState = rawDaily
+    ? {
+        currentStreak:
+          typeof rawDaily.currentStreak === 'number' && Number.isFinite(rawDaily.currentStreak)
+            ? Math.max(0, Math.floor(rawDaily.currentStreak))
+            : defaultDaily.currentStreak,
+        bestStreak:
+          typeof rawDaily.bestStreak === 'number' && Number.isFinite(rawDaily.bestStreak)
+            ? Math.max(0, Math.floor(rawDaily.bestStreak))
+            : defaultDaily.bestStreak,
+        totalClaimedDays:
+          typeof rawDaily.totalClaimedDays === 'number' && Number.isFinite(rawDaily.totalClaimedDays)
+            ? Math.max(0, Math.floor(rawDaily.totalClaimedDays))
+            : defaultDaily.totalClaimedDays,
+        lastClaimDate: isValidDateKey(rawDaily.lastClaimDate)
+          ? rawDaily.lastClaimDate
+          : null,
+        freezeShields:
+          typeof rawDaily.freezeShields === 'number' && Number.isFinite(rawDaily.freezeShields)
+            ? Math.max(0, Math.min(MAX_FREEZE_SHIELDS, Math.floor(rawDaily.freezeShields)))
+            : 0,
+        claimedMilestones: Array.isArray(rawDaily.claimedMilestones)
+          ? Array.from(
+              new Set(
+                rawDaily.claimedMilestones.filter(
+                  (n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0,
+                ),
+              ),
+            )
+          : [],
+      }
+    : defaultDaily;
+
   return {
     ok: true,
     data: {
@@ -474,6 +546,9 @@ export function parseAndValidateSave(
       claimedAchievements,
       unlockedCatSkins,
       ownerCatSkinId,
+      unlockedOutfits,
+      ownerOutfit,
+      dailyLogin,
       activeBranchId,
       branches: sanitizedBranches,
       upgrades: Array.isArray(obj.upgrades) ? (obj.upgrades as UpgradeId[]) : [],

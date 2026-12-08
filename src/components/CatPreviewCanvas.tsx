@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { EquippedCatOutfit } from '../data/catOutfits';
 import { CatExpression, drawCuteCat } from '../engine/catRenderer';
 import { soundEngine } from '../engine/sound';
 import { CAT_PET_LINES, StaffRole } from '../engine/staffAI';
@@ -17,6 +18,7 @@ interface PreviewParticle {
 
 interface CatPreviewCanvasProps {
   skinId?: string | null;
+  equippedOutfit?: Partial<EquippedCatOutfit> | null;
   roleVariant?: 'owner' | StaffRole | 'preview';
   size?: number;
   animated?: boolean;
@@ -33,6 +35,7 @@ interface CatPreviewCanvasProps {
  */
 export function CatPreviewCanvas({
   skinId = 'orange-tabby',
+  equippedOutfit,
   roleVariant = 'preview',
   size = 64,
   animated = false,
@@ -120,6 +123,7 @@ export function CatPreviewCanvas({
         cy: size * 0.64,
         scale: size * 0.255,
         skinId,
+        equippedOutfit,
         roleVariant,
         ambientTime: tSec,
         isWalking: false,
@@ -176,7 +180,17 @@ export function CatPreviewCanvas({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [skinId, roleVariant, size, animated, interactivePet, expression]);
+  }, [
+    skinId,
+    equippedOutfit?.hat,
+    equippedOutfit?.outfit,
+    equippedOutfit?.accessory,
+    roleVariant,
+    size,
+    animated,
+    interactivePet,
+    expression,
+  ]);
 
   if (interactivePet) {
     return (

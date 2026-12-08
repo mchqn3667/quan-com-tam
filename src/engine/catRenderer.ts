@@ -1,3 +1,4 @@
+import { EquippedCatOutfit, hasAnyEquippedOutfit } from '../data/catOutfits';
 import { getCatSkin } from '../data/catSkins';
 import { DRINK_CATALOG, MenuItemId } from '../data/menu';
 import type { StaffRole } from './staffAI';
@@ -18,6 +19,7 @@ export interface DrawCuteCatOptions {
   /** Base radius/scale factor in pixels */
   scale: number;
   skinId?: string | null;
+  equippedOutfit?: Partial<EquippedCatOutfit> | null;
   roleVariant?: 'owner' | StaffRole | 'preview';
   ambientTime: number;
   walkPhase?: number;
@@ -113,6 +115,428 @@ function drawMiniFlower(
   ctx.beginPath();
   ctx.arc(x, y, r * 0.3, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawBackOutfitAccessory(
+  ctx: CanvasRenderingContext2D,
+  accessoryId: string | null | undefined,
+  r: number,
+  bellyW: number,
+  strokeW: number,
+  ambientTime: number,
+) {
+  if (accessoryId !== 'acc-angel-wings') return;
+  const flap = Math.sin(ambientTime * 6.5) * 0.14;
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side * bellyW * 0.86, r * 0.05);
+    ctx.rotate(side * (-0.25 + flap));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(
+      side * r * 0.48,
+      -r * 0.36,
+      side * r * 0.62,
+      -r * 0.04,
+      side * r * 0.34,
+      r * 0.12,
+    );
+    ctx.quadraticCurveTo(side * r * 0.44, r * 0.28, side * r * 0.16, r * 0.24);
+    ctx.quadraticCurveTo(side * r * 0.06, r * 0.34, 0, r * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawClippedBodyOutfit(
+  ctx: CanvasRenderingContext2D,
+  outfitId: string | null | undefined,
+  r: number,
+  bellyW: number,
+  bottomY: number,
+  strokeW: number,
+) {
+  if (!outfitId) return;
+  const topClothY = r * 0.04;
+  const clothH = bottomY - topClothY + r * 0.1;
+
+  if (outfitId === 'outfit-apron-heart') {
+    ctx.fillStyle = '#FFFDF7';
+    roundRectPath(ctx, -bellyW * 0.72, topClothY + r * 0.06, bellyW * 1.44, clothH, r * 0.22);
+    ctx.fill();
+    ctx.strokeStyle = '#FDA4AF';
+    ctx.lineWidth = Math.max(1.6, strokeW * 0.9);
+    ctx.stroke();
+    ctx.strokeStyle = '#FDA4AF';
+    ctx.lineWidth = Math.max(1.8, strokeW * 0.85);
+    ctx.beginPath();
+    ctx.moveTo(-bellyW * 1.05, r * 0.28);
+    ctx.lineTo(-bellyW * 0.7, r * 0.28);
+    ctx.moveTo(bellyW * 0.7, r * 0.28);
+    ctx.lineTo(bellyW * 1.05, r * 0.28);
+    ctx.stroke();
+    drawMiniHeart(ctx, 0, r * 0.42, r * 0.17, '#FB7185');
+  } else if (outfitId === 'outfit-ba-ba') {
+    ctx.fillStyle = '#C7E8C9';
+    ctx.fillRect(-bellyW * 1.2, topClothY, bellyW * 2.4, clothH);
+    ctx.strokeStyle = '#5F8D64';
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.65);
+    ctx.beginPath();
+    ctx.moveTo(0, topClothY);
+    ctx.lineTo(0, bottomY);
+    ctx.stroke();
+    ctx.fillStyle = '#FFFDF9';
+    for (const by of [r * 0.18, r * 0.34, r * 0.5]) {
+      ctx.beginPath();
+      ctx.arc(0, by, r * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#B5DFB8';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.0, strokeW * 0.52);
+    for (const side of [-1, 1]) {
+      roundRectPath(ctx, side * r * 0.34 - r * 0.15, r * 0.44, r * 0.3, r * 0.22, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (outfitId === 'outfit-overalls') {
+    ctx.fillStyle = '#93C5FD';
+    ctx.fillRect(-bellyW * 1.2, r * 0.22, bellyW * 2.4, bottomY - r * 0.14);
+    ctx.fillRect(-r * 0.46, topClothY, r * 0.18, r * 0.24);
+    ctx.fillRect(r * 0.28, topClothY, r * 0.18, r * 0.24);
+    roundRectPath(ctx, -r * 0.46, r * 0.16, r * 0.92, r * 0.34, 4);
+    ctx.fill();
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.1, strokeW * 0.58);
+    ctx.stroke();
+    ctx.fillStyle = '#FDE047';
+    for (const bx of [-r * 0.37, r * 0.37]) {
+      ctx.beginPath();
+      ctx.arc(bx, r * 0.23, r * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (outfitId === 'outfit-strawberry-knit') {
+    ctx.fillStyle = '#FBCFE8';
+    ctx.fillRect(-bellyW * 1.2, topClothY, bellyW * 2.4, clothH);
+    ctx.fillStyle = '#F9A8D4';
+    ctx.fillRect(-bellyW * 1.0, topClothY, bellyW * 2.0, r * 0.13);
+    ctx.fillStyle = '#F43F5E';
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.56);
+    ctx.bezierCurveTo(-r * 0.2, r * 0.42, -r * 0.14, r * 0.26, 0, r * 0.28);
+    ctx.bezierCurveTo(r * 0.14, r * 0.26, r * 0.2, r * 0.42, 0, r * 0.56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#4ADE80';
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.27, r * 0.11, r * 0.045, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFDF9';
+    for (const [sx, sy] of [[-0.04, 0.38], [0.04, 0.38], [0, 0.46]]) {
+      ctx.beginPath();
+      ctx.arc(sx * r, sy * r, r * 0.018, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (outfitId === 'outfit-duck-raincoat') {
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(-bellyW * 1.2, topClothY, bellyW * 2.4, clothH);
+    ctx.fillStyle = '#FDBA74';
+    ctx.fillRect(-r * 0.05, topClothY, r * 0.1, clothH);
+    ctx.fillStyle = '#FB923C';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.0, strokeW * 0.5);
+    for (const by of [r * 0.22, r * 0.42, r * 0.6]) {
+      ctx.beginPath();
+      ctx.arc(0, by, r * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (outfitId === 'outfit-ao-dai') {
+    ctx.fillStyle = '#F9A8D4';
+    ctx.fillRect(-bellyW * 1.2, topClothY, bellyW * 2.4, clothH);
+    ctx.fillStyle = '#F472B6';
+    roundRectPath(ctx, -r * 0.34, topClothY - r * 0.02, r * 0.68, r * 0.14, 4);
+    ctx.fill();
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.0, strokeW * 0.52);
+    ctx.stroke();
+    ctx.strokeStyle = '#DB2777';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.22, topClothY + r * 0.1);
+    ctx.quadraticCurveTo(r * 0.46, r * 0.34, r * 0.42, bottomY);
+    ctx.stroke();
+    for (const [fx, fy] of [[-r * 0.26, r * 0.34], [r * 0.12, r * 0.5], [-r * 0.12, r * 0.62]]) {
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.arc(fx, fy, r * 0.068, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(fx, fy, r * 0.025, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.strokeStyle = CHIIKAWA_INK;
+  ctx.lineWidth = Math.max(1.2, strokeW * 0.65);
+  ctx.beginPath();
+  ctx.moveTo(-bellyW * 0.92, topClothY + r * 0.04);
+  ctx.quadraticCurveTo(0, topClothY + r * 0.13, bellyW * 0.92, topClothY + r * 0.04);
+  ctx.stroke();
+}
+
+function drawFrontOutfitAccessory(
+  ctx: CanvasRenderingContext2D,
+  accessoryId: string | null | undefined,
+  r: number,
+  eyeX: number,
+  eyeY: number,
+  eyeRx: number,
+  bellyW: number,
+  strokeW: number,
+) {
+  if (!accessoryId || accessoryId === 'acc-angel-wings') return;
+
+  if (accessoryId === 'acc-glasses') {
+    const lensR = Math.max(eyeRx * 1.48, r * 0.21);
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.28)';
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = Math.max(1.3, strokeW * 0.65);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(side * eyeX, eyeY, lensR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-eyeX + lensR, eyeY - r * 0.02);
+    ctx.quadraticCurveTo(0, eyeY - r * 0.07, eyeX - lensR, eyeY - r * 0.02);
+    ctx.stroke();
+  } else if (accessoryId === 'acc-khan-ran') {
+    roundRectPath(ctx, -r * 0.54, r * 0.02, r * 1.08, r * 0.2, 5);
+    ctx.fillStyle = '#FDE68A';
+    ctx.fill();
+    ctx.fillStyle = '#9A6B4C';
+    for (let k = -2; k <= 2; k += 2) {
+      ctx.fillRect(k * r * 0.16 - r * 0.05, r * 0.04, r * 0.1, r * 0.16);
+    }
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.65);
+    ctx.stroke();
+    roundRectPath(ctx, r * 0.22, r * 0.16, r * 0.2, r * 0.28, 3);
+    ctx.fillStyle = '#FDE68A';
+    ctx.fill();
+    ctx.stroke();
+  } else if (accessoryId === 'acc-bowtie') {
+    ctx.fillStyle = '#FB7185';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.62);
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.12);
+    ctx.lineTo(-r * 0.26, r * 0.01);
+    ctx.lineTo(-r * 0.26, r * 0.23);
+    ctx.closePath();
+    ctx.moveTo(0, r * 0.12);
+    ctx.lineTo(r * 0.26, r * 0.01);
+    ctx.lineTo(r * 0.26, r * 0.23);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFE4E6';
+    ctx.beginPath();
+    ctx.arc(0, r * 0.12, r * 0.065, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (accessoryId === 'acc-pork-bag') {
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = Math.max(1.6, strokeW * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(-bellyW * 0.62, r * 0.04);
+    ctx.quadraticCurveTo(0, r * 0.34, bellyW * 0.56, r * 0.5);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(bellyW * 0.52, r * 0.5);
+    ctx.rotate(0.2);
+    ctx.fillStyle = '#D97706';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.64);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.24, r * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFFDF9';
+    ctx.beginPath();
+    ctx.arc(-r * 0.18, -r * 0.05, r * 0.055, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#7C2D12';
+    ctx.lineWidth = Math.max(1.0, strokeW * 0.48);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.04, -r * 0.09);
+    ctx.lineTo(r * 0.04, r * 0.09);
+    ctx.moveTo(r * 0.08, -r * 0.08);
+    ctx.lineTo(r * 0.14, r * 0.06);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawCustomCatHat(
+  ctx: CanvasRenderingContext2D,
+  hatId: string,
+  r: number,
+  topY: number,
+  crownW: number,
+  strokeW: number,
+  ambientTime: number,
+  effWalk: number,
+) {
+  ctx.save();
+  ctx.strokeStyle = CHIIKAWA_INK;
+  ctx.lineWidth = Math.max(1.2, strokeW * 0.72);
+
+  if (hatId === 'hat-sprout') {
+    const sway = Math.sin(ambientTime * 5.5 + effWalk) * 0.16;
+    ctx.translate(0, topY + r * 0.04);
+    ctx.rotate(sway);
+    ctx.strokeStyle = '#15803D';
+    ctx.lineWidth = Math.max(1.6, strokeW * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(0, -r * 0.18, 0, -r * 0.26);
+    ctx.stroke();
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.1, strokeW * 0.62);
+    ctx.fillStyle = '#4ADE80';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.14, -r * 0.28, r * 0.15, r * 0.085, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#86EFAC';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.14, -r * 0.28, r * 0.15, r * 0.085, 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hatId === 'hat-bow') {
+    ctx.translate(crownW * 0.56, topY + r * 0.14);
+    ctx.rotate(0.24);
+    ctx.fillStyle = '#FDA4AF';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.16, 0, r * 0.16, r * 0.11, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.16, 0, r * 0.16, r * 0.11, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FB7185';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.07, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hatId === 'hat-non-la') {
+    ctx.translate(r * 0.04, topY + r * 0.04);
+    ctx.rotate(0.12);
+    ctx.strokeStyle = '#F472B6';
+    ctx.lineWidth = Math.max(1.3, strokeW * 0.65);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.28, r * 0.05);
+    ctx.quadraticCurveTo(-r * 0.34, r * 0.22, -r * 0.2, r * 0.28);
+    ctx.stroke();
+    ctx.fillStyle = '#FDE68A';
+    ctx.strokeStyle = CHIIKAWA_INK;
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.44);
+    ctx.lineTo(r * 0.62, r * 0.08);
+    ctx.quadraticCurveTo(0, r * 0.16, -r * 0.62, r * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = Math.max(0.9, strokeW * 0.42);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.4);
+    ctx.lineTo(-r * 0.26, r * 0.09);
+    ctx.moveTo(0, -r * 0.4);
+    ctx.lineTo(r * 0.26, r * 0.09);
+    ctx.stroke();
+  } else if (hatId === 'hat-chef') {
+    ctx.translate(r * 0.04, topY - r * 0.04);
+    ctx.rotate(0.1);
+    ctx.fillStyle = '#FFFDF9';
+    roundRectPath(ctx, -r * 0.3, -r * 0.14, r * 0.6, r * 0.34, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-r * 0.16, -r * 0.16, r * 0.15, Math.PI, 0);
+    ctx.arc(0, -r * 0.21, r * 0.18, Math.PI, 0);
+    ctx.arc(r * 0.16, -r * 0.16, r * 0.15, Math.PI, 0);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hatId === 'hat-beret') {
+    ctx.translate(-r * 0.04, topY + r * 0.02);
+    ctx.rotate(-0.14);
+    ctx.fillStyle = '#E7C8A6';
+    ctx.beginPath();
+    ctx.ellipse(0, -r * 0.08, r * 0.48, r * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#9A6B4C';
+    ctx.lineWidth = Math.max(1.6, strokeW * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.28);
+    ctx.lineTo(r * 0.05, -r * 0.38);
+    ctx.stroke();
+  } else if (hatId === 'hat-frog') {
+    ctx.translate(0, topY + r * 0.08);
+    ctx.fillStyle = '#A7F3D0';
+    ctx.beginPath();
+    ctx.ellipse(0, -r * 0.02, r * 0.56, r * 0.24, 0, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#A7F3D0';
+      ctx.beginPath();
+      ctx.arc(side * r * 0.24, -r * 0.24, r * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(side * r * 0.24, -r * 0.24, r * 0.085, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = CHIIKAWA_INK;
+      ctx.beginPath();
+      ctx.arc(side * r * 0.24, -r * 0.24, r * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (hatId === 'hat-crown') {
+    ctx.translate(0, topY + r * 0.04);
+    ctx.fillStyle = '#FDE047';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.3, 0);
+    ctx.lineTo(-r * 0.34, -r * 0.3);
+    ctx.lineTo(-r * 0.12, -r * 0.16);
+    ctx.lineTo(0, -r * 0.38);
+    ctx.lineTo(r * 0.12, -r * 0.16);
+    ctx.lineTo(r * 0.34, -r * 0.3);
+    ctx.lineTo(r * 0.3, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FB7185';
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.12, r * 0.055, 0, Math.PI * 2);
+    ctx.fill();
+    const sp = 0.65 + 0.35 * Math.sin(ambientTime * 6);
+    drawMiniSparkle(ctx, r * 0.38, -r * 0.34, r * 0.12 * sp, '#FDE047');
+  }
+
+  ctx.restore();
 }
 
 function drawMiniCarriedPlate(
@@ -246,6 +670,7 @@ export function drawCuteCat(
     cy,
     scale: r,
     skinId,
+    equippedOutfit,
     roleVariant = 'preview',
     ambientTime,
     walkPhase = 0,
@@ -331,7 +756,8 @@ export function drawCuteCat(
   const cheekW = r * 1.02 * skin.cheeksScale;
   const bellyW = r * 0.9;
 
-  // 1) Soft Rounded Cat Tail wagging behind back
+  // 1) Back Angel Wings (if equipped) & Soft Rounded Cat Tail wagging behind back
+  drawBackOutfitAccessory(ctx, equippedOutfit?.accessory, r, bellyW, strokeW, ambientTime);
   const tailSpeed = expr === 'love' || expr === 'happy' ? 11 : isWalking ? 8.5 : 3.6;
   const tailWave = Math.sin(ambientTime * tailSpeed + effWalk) * 0.36;
   ctx.save();
@@ -540,8 +966,11 @@ export function drawCuteCat(
     ctx.stroke();
   }
 
-  // Cozy Sphynx Pink-Cream Heart Turtleneck Sweater
-  if (skin.sweaterStyle === 'pink-heart') {
+  // Cozy Sphynx Pink-Cream Heart Turtleneck Sweater (skipped when custom outfit is equipped)
+  const hasCustomOutfit = hasAnyEquippedOutfit(equippedOutfit);
+  if (equippedOutfit?.outfit) {
+    drawClippedBodyOutfit(ctx, equippedOutfit.outfit, r, bellyW, bottomY, strokeW);
+  } else if (skin.sweaterStyle === 'pink-heart') {
     ctx.fillStyle = '#FCE7F3';
     ctx.fillRect(-bellyW * 1.2, r * 0.02, bellyW * 2.4, bottomY - r * 0.02 + 4);
     // Turtleneck rib band
@@ -624,68 +1053,70 @@ export function drawCuteCat(
   }
 
   // Pastel Role Accessories & Maneki Lucky Collar (tucked neatly below face)
-  if (skin.collarStyle === 'lucky-bell') {
-    roundRectPath(ctx, -r * 0.52, r * 0.04, r * 1.04, r * 0.16, 4);
-    ctx.fillStyle = '#E11D48';
-    ctx.fill();
-    ctx.strokeStyle = CHIIKAWA_INK;
-    ctx.lineWidth = strokeW * 0.65;
-    ctx.stroke();
-    // Golden bell
-    ctx.fillStyle = '#FBBF24';
-    ctx.beginPath();
-    ctx.arc(0, r * 0.2, r * 0.13, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (roleVariant === 'assistant_chef') {
-    // Pastel cream-apricot bib apron embroidered with a tiny pink heart
-    roundRectPath(ctx, -r * 0.48, r * 0.08, r * 0.96, r * 0.54, 6);
-    ctx.fillStyle = '#FFF3DF';
-    ctx.fill();
-    ctx.strokeStyle = CHIIKAWA_INK;
-    ctx.lineWidth = strokeW * 0.7;
-    ctx.stroke();
-    drawMiniHeart(ctx, 0, r * 0.35, r * 0.15, '#F472B6');
-  } else if (roleVariant === 'waiter') {
-    // Strawberry-red ribbon bow tie
-    ctx.fillStyle = '#E15B64';
-    ctx.beginPath();
-    ctx.moveTo(0, r * 0.11);
-    ctx.lineTo(-r * 0.24, r * 0.01);
-    ctx.lineTo(-r * 0.24, r * 0.21);
-    ctx.closePath();
-    ctx.moveTo(0, r * 0.11);
-    ctx.lineTo(r * 0.24, r * 0.01);
-    ctx.lineTo(r * 0.24, r * 0.21);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = CHIIKAWA_INK;
-    ctx.lineWidth = strokeW * 0.62;
-    ctx.stroke();
-  } else if (roleVariant === 'janitor') {
-    // Muted pastel Southern khăn rằn kerchief
-    roundRectPath(ctx, -r * 0.48, r * 0.03, r * 0.96, r * 0.18, 4);
-    ctx.fillStyle = '#8FA6B8';
-    ctx.fill();
-    ctx.fillStyle = '#FFFDF9';
-    for (let k = -2; k <= 2; k += 2) {
-      ctx.fillRect(k * r * 0.14 - r * 0.045, r * 0.05, r * 0.09, r * 0.14);
+  if (!hasCustomOutfit) {
+    if (skin.collarStyle === 'lucky-bell') {
+      roundRectPath(ctx, -r * 0.52, r * 0.04, r * 1.04, r * 0.16, 4);
+      ctx.fillStyle = '#E11D48';
+      ctx.fill();
+      ctx.strokeStyle = CHIIKAWA_INK;
+      ctx.lineWidth = strokeW * 0.65;
+      ctx.stroke();
+      // Golden bell
+      ctx.fillStyle = '#FBBF24';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.2, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (roleVariant === 'assistant_chef') {
+      // Pastel cream-apricot bib apron embroidered with a tiny pink heart
+      roundRectPath(ctx, -r * 0.48, r * 0.08, r * 0.96, r * 0.54, 6);
+      ctx.fillStyle = '#FFF3DF';
+      ctx.fill();
+      ctx.strokeStyle = CHIIKAWA_INK;
+      ctx.lineWidth = strokeW * 0.7;
+      ctx.stroke();
+      drawMiniHeart(ctx, 0, r * 0.35, r * 0.15, '#F472B6');
+    } else if (roleVariant === 'waiter') {
+      // Strawberry-red ribbon bow tie
+      ctx.fillStyle = '#E15B64';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.11);
+      ctx.lineTo(-r * 0.24, r * 0.01);
+      ctx.lineTo(-r * 0.24, r * 0.21);
+      ctx.closePath();
+      ctx.moveTo(0, r * 0.11);
+      ctx.lineTo(r * 0.24, r * 0.01);
+      ctx.lineTo(r * 0.24, r * 0.21);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = CHIIKAWA_INK;
+      ctx.lineWidth = strokeW * 0.62;
+      ctx.stroke();
+    } else if (roleVariant === 'janitor') {
+      // Muted pastel Southern khăn rằn kerchief
+      roundRectPath(ctx, -r * 0.48, r * 0.03, r * 0.96, r * 0.18, 4);
+      ctx.fillStyle = '#8FA6B8';
+      ctx.fill();
+      ctx.fillStyle = '#FFFDF9';
+      for (let k = -2; k <= 2; k += 2) {
+        ctx.fillRect(k * r * 0.14 - r * 0.045, r * 0.05, r * 0.09, r * 0.14);
+      }
+      ctx.strokeStyle = CHIIKAWA_INK;
+      ctx.lineWidth = strokeW * 0.62;
+      ctx.stroke();
+    } else if (roleVariant === 'owner') {
+      // Soft strawberry-coral mini kerchief collar
+      roundRectPath(ctx, -r * 0.44, r * 0.04, r * 0.88, r * 0.15, 4);
+      ctx.fillStyle = '#F26B5B';
+      ctx.fill();
+      ctx.strokeStyle = CHIIKAWA_INK;
+      ctx.lineWidth = strokeW * 0.65;
+      ctx.stroke();
     }
-    ctx.strokeStyle = CHIIKAWA_INK;
-    ctx.lineWidth = strokeW * 0.62;
-    ctx.stroke();
-  } else if (roleVariant === 'owner') {
-    // Soft strawberry-coral mini kerchief collar
-    roundRectPath(ctx, -r * 0.44, r * 0.04, r * 0.88, r * 0.15, 4);
-    ctx.fillStyle = '#F26B5B';
-    ctx.fill();
-    ctx.strokeStyle = CHIIKAWA_INK;
-    ctx.lineWidth = strokeW * 0.65;
-    ctx.stroke();
   }
 
-  // Fluffy Persian Pink Ear Bow
-  if (skin.earAccessory === 'pink-bow') {
+  // Fluffy Persian Pink Ear Bow (skip if a custom hat is worn so they don't overlap)
+  if (skin.earAccessory === 'pink-bow' && !equippedOutfit?.hat) {
     ctx.save();
     ctx.translate(crownW * 0.56, topY + r * 0.16);
     ctx.rotate(0.22);
@@ -947,8 +1378,31 @@ export function drawCuteCat(
     }
   }
 
-  // 7) Mini Pastel Role Headwear (tilted neatly between the two ears, never obscuring head silhouette!)
-  if (roleVariant === 'owner') {
+  // 6.5) Front Accessories (glasses over eyes, khăn rằn / bowtie / crossbody pork bag)
+  drawFrontOutfitAccessory(
+    ctx,
+    equippedOutfit?.accessory,
+    r,
+    eyeX,
+    eyeY,
+    eyeRx,
+    bellyW,
+    strokeW,
+  );
+
+  // 7) Custom Hat OR Default Pastel Role Headwear (tilted neatly between ears)
+  if (equippedOutfit?.hat) {
+    drawCustomCatHat(
+      ctx,
+      equippedOutfit.hat,
+      r,
+      topY,
+      crownW,
+      strokeW,
+      ambientTime,
+      effWalk,
+    );
+  } else if (!hasCustomOutfit && roleVariant === 'owner') {
     ctx.save();
     ctx.translate(r * 0.06, topY - r * 0.04);
     ctx.rotate(0.14);
@@ -965,7 +1419,7 @@ export function drawCuteCat(
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  } else if (roleVariant === 'assistant_chef') {
+  } else if (!hasCustomOutfit && roleVariant === 'assistant_chef') {
     roundRectPath(ctx, -r * 0.38, topY + r * 0.05, r * 0.76, r * 0.14, 4);
     ctx.fillStyle = '#FDBA74';
     ctx.fill();

@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Cat,
   Cloud,
+  Flame,
+  Gift,
   HelpCircle,
   MapPin,
   Medal,
@@ -16,17 +18,32 @@ import {
   ZapOff,
 } from 'lucide-react';
 import { BRANCHES } from '../data/branches';
+import {
+  evaluateDailyLoginStatus,
+  getStreakTierVisual,
+} from '../data/dailyRewards';
 import { getXpRequiredForLevel } from '../data/levels';
 import { formatGameTime, formatVND } from '../data/menu';
 import { useGameStore } from '../store/useGameStore';
 import { AuthModal } from './AuthModal';
 import { ChainModal } from './ChainModal';
+import { DailyRewardModal } from './DailyRewardModal';
 import { LeaderboardModal } from './LeaderboardModal';
 import { QuestModal } from './QuestModal';
 import { SettingsModal } from './SettingsModal';
 import { SkinModal } from './SkinModal';
 
-type OverlayKind = 'chain' | 'quest' | 'settings' | 'skin' | 'leaderboard' | 'auth' | null;
+type OverlayKind =
+  | 'chain'
+  | 'quest'
+  | 'settings'
+  | 'skin'
+  | 'leaderboard'
+  | 'auth'
+  | 'daily'
+  | null;
+
+const DAILY_POPUP_STORAGE_KEY = 'quan_com_tam_daily_popup_date';
 
 export function TopHud() {
   const [overlay, setOverlay] = useState<OverlayKind>(null);
@@ -39,6 +56,7 @@ export function TopHud() {
   const ownerLevel = useGameStore((s) => s.ownerLevel);
   const ownerXp = useGameStore((s) => s.ownerXp);
   const dailyQuests = useGameStore((s) => s.dailyQuests);
+  const dailyLogin = useGameStore((s) => s.dailyLogin);
   const unlockedAchievements = useGameStore((s) => s.unlockedAchievements);
   const claimedAchievements = useGameStore((s) => s.claimedAchievements);
   const displayMinute = useGameStore((s) => s.displayMinute);
@@ -85,6 +103,27 @@ export function TopHud() {
   const unclaimedCount =
     dailyQuests.filter((q) => q.completed && !q.claimed && !q.failed).length +
     unlockedAchievements.filter((id) => !claimedAchievements.includes(id)).length;
+  const dailyStatus = evaluateDailyLoginStatus(dailyLogin);
+  const streakCount = dailyStatus.effectiveStreak;
+  const streakVisual = getStreakTierVisual(Math.max(1, streakCount));
+
+  useEffect(() => {
+    if (!dailyStatus.canClaimToday) return;
+    if (phase !== 'MORNING_PREP' && phase !== 'PLAYING') return;
+    if (overlay !== null) return;
+    try {
+      const lastShown = window.localStorage.getItem(DAILY_POPUP_STORAGE_KEY);
+      if (lastShown === dailyStatus.todayKey) return;
+      window.localStorage.setItem(DAILY_POPUP_STORAGE_KEY, dailyStatus.todayKey);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+    wasPlayingRef.current = phase === 'PLAYING';
+    if (phase === 'PLAYING') {
+      autoPauseOnBlur();
+    }
+    setOverlay('daily');
+  }, [dailyStatus.canClaimToday, dailyStatus.todayKey, phase, overlay, autoPauseOnBlur]);
 
   return (
     <>
@@ -143,6 +182,33 @@ export function TopHud() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => openModal('daily')}
+            aria-label="Điểm danh chuỗi"
+            title={`Chuỗi ${streakCount} ngày`}
+            className="relative flex h-9 min-w-[36px] items-center justify-center gap-0.5 rounded-lg border border-[#F59E0B]/50 bg-[#2E241C] px-1.5 text-[11px] font-extrabold text-[#FDE68A]"
+          >
+            {streakCount > 0 ? (
+              <>
+                <Flame
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: streakVisual.flameColor }}
+                  aria-hidden="true"
+                />
+                <span className="font-mono-num">{streakCount}</span>
+              </>
+            ) : (
+              <Gift className="h-4 w-4 text-[#FB923C]" aria-hidden="true" />
+            )}
+            {dailyStatus.canClaimToday && (
+              <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#EF4444] opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => openModal('leaderboard')}
@@ -359,6 +425,36 @@ export function TopHud() {
 
           <button
             type="button"
+            onClick={() => openModal('daily')}
+            aria-label="Điểm danh chuỗi"
+            title={`Điểm danh chuỗi vô tận (${streakCount} ngày)`}
+            className="relative flex h-10 items-center gap-1 rounded-lg border border-[#F59E0B]/60 bg-[#2E241C] px-2.5 text-xs font-extrabold text-[#FDE68A] hover:border-[#FBBF24] hover:bg-[#3B2E24]"
+          >
+            {streakCount > 0 ? (
+              <>
+                <Flame
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: streakVisual.flameColor }}
+                  aria-hidden="true"
+                />
+                <span className="font-mono-num">{streakCount}</span>
+              </>
+            ) : (
+              <>
+                <Gift className="h-4 w-4 text-[#FB923C]" aria-hidden="true" />
+                <span className="hidden xl:inline">Quà</span>
+              </>
+            )}
+            {dailyStatus.canClaimToday && (
+              <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#EF4444] opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => openModal('leaderboard')}
             aria-label="Xếp hạng"
             title="Bảng xếp hạng Top 50"
@@ -450,6 +546,7 @@ export function TopHud() {
         />
       )}
       {overlay === 'auth' && <AuthModal onClose={closeModal} />}
+      {overlay === 'daily' && <DailyRewardModal onClose={closeModal} />}
     </>
   );
 }

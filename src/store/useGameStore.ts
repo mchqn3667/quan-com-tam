@@ -41,10 +41,30 @@ import {
   getTableGeometry,
 } from '../data/furniture';
 import {
+  CAT_OUTFIT_MAP,
+  EquippedCatOutfit,
+  FREE_CAT_OUTFIT_IDS,
+  OutfitSlot,
+  createEmptyEquippedOutfit,
+  pickRandomEquippedOutfit,
+  sanitizeEquippedOutfit,
+} from '../data/catOutfits';
+import {
   CAT_SKIN_MAP,
+  CatSkinId,
   FREE_CAT_SKIN_IDS,
   getDefaultSkinForRole,
 } from '../data/catSkins';
+import {
+  DailyLoginState,
+  DailyMilestoneBonus,
+  MAX_FREEZE_SHIELDS,
+  createInitialDailyLoginState,
+  evaluateDailyLoginStatus,
+  getDailyRewardForDay,
+  getLocalDateKey,
+  pickFreeRewardCatSkin,
+} from '../data/dailyRewards';
 import {
   ActiveCampaignState,
   BRAND_UPGRADES,
@@ -247,6 +267,25 @@ export interface FeedbackNotice {
   message: string;
 }
 
+export interface DailyClaimResult {
+  claimedDay: number;
+  weekNumber: number;
+  multiplier: number;
+  cashGained: number;
+  xpGained: number;
+  ingredientsAdded: Partial<Record<IngredientId, number>>;
+  drinksAdded: Partial<Record<DrinkId, number>>;
+  unlockedSkinId: CatSkinId | null;
+  fallbackUsed: boolean;
+  shieldConsumed: boolean;
+  shieldSavedStreak: number | null;
+  shieldGranted: boolean;
+  milestone: DailyMilestoneBonus | null;
+  newStreak: number;
+  bestStreak: number;
+  freezeShields: number;
+}
+
 export interface GameStoreState {
   phase: GamePhase;
   speed: GameSpeed;
@@ -310,6 +349,8 @@ export interface GameStoreState {
   ownerCat: OwnerCatEntity;
   ownerCatSkinId: string;
   unlockedCatSkins: string[];
+  ownerOutfit: EquippedCatOutfit;
+  unlockedOutfits: string[];
   fatDog: FatDogEntity;
   readyPlates: ReadyPlateOrder[];
   dailyEvent: DailyEventInfo;
@@ -336,6 +377,7 @@ export interface GameStoreState {
   careerStats: CareerStats;
   unlockedAchievements: AchievementId[];
   claimedAchievements: AchievementId[];
+  dailyLogin: DailyLoginState;
   achievementToasts: {
     id: string;
     achievementId: AchievementId;
@@ -439,12 +481,21 @@ export interface GameStoreState {
   // Level Up, Quests & Achievements Actions
   claimDailyQuest: (questId: string) => void;
   claimAchievement: (achievementId: AchievementId) => void;
+  claimDailyReward: (todayOverride?: string) => DailyClaimResult | null;
   dismissLevelUpModal: () => void;
   dismissAchievementToast: (toastId: string) => void;
   petFatDog: () => void;
   petCat: (targetId: 'owner-cat' | string) => void;
   unlockCatSkin: (skinId: string) => boolean;
   equipCatSkin: (targetId: 'owner' | string, skinId: string) => void;
+  unlockOutfit: (outfitId: string) => boolean;
+  equipOutfit: (
+    targetId: 'owner' | string,
+    slot: OutfitSlot,
+    outfitId: string | null,
+  ) => void;
+  clearOutfit: (targetId: 'owner' | string) => void;
+  randomizeOutfit: (targetId: 'owner' | string) => void;
   setShopName: (name: string) => void;
   setCloudUser: (user: CloudUserSummary | null) => void;
   enterGuestMode: (shopName?: string) => void;
@@ -1186,6 +1237,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   ownerCat: initialMascots.ownerCat,
   ownerCatSkinId: 'orange-tabby',
   unlockedCatSkins: [...FREE_CAT_SKIN_IDS],
+  ownerOutfit: createEmptyEquippedOutfit(),
+  unlockedOutfits: [...FREE_CAT_OUTFIT_IDS],
   fatDog: initialMascots.fatDog,
   readyPlates: [],
   dailyEvent: DAILY_EVENTS_CATALOG.sunny,
@@ -1213,6 +1266,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   careerStats: createInitialCareerStats(),
   unlockedAchievements: [],
   claimedAchievements: [],
+  dailyLogin: createInitialDailyLoginState(),
   achievementToasts: [],
 
   gameMinutes: ECONOMY_CONFIG.prepStartMinute,
@@ -1295,6 +1349,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       staff: [],
       ownerCatSkinId: 'orange-tabby',
       unlockedCatSkins: [...FREE_CAT_SKIN_IDS],
+      ownerOutfit: createEmptyEquippedOutfit(),
+      unlockedOutfits: [...FREE_CAT_OUTFIT_IDS],
       ...buildShopMascots(derived.fixtures, derived.pathGrid, 'orange-tabby'),
       readyPlates: [],
       dailyEvent: DAILY_EVENTS_CATALOG.sunny,
@@ -1322,6 +1378,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       careerStats: createInitialCareerStats(),
       unlockedAchievements: [],
       claimedAchievements: [],
+      dailyLogin: createInitialDailyLoginState(),
       achievementToasts: [],
       gameMinutes: ECONOMY_CONFIG.prepStartMinute,
       displayMinute: ECONOMY_CONFIG.prepStartMinute,
@@ -1476,6 +1533,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       unlockedCatSkins: saveData.unlockedCatSkins
         ? Array.from(new Set([...FREE_CAT_SKIN_IDS, ...saveData.unlockedCatSkins]))
         : [...FREE_CAT_SKIN_IDS],
+      unlockedOutfits: saveData.unlockedOutfits
+        ? Array.from(new Set([...FREE_CAT_OUTFIT_IDS, ...saveData.unlockedOutfits]))
+        : [...FREE_CAT_OUTFIT_IDS],
+      ownerOutfit: sanitizeEquippedOutfit(saveData.ownerOutfit),
       ...buildShopMascots(
         derived.fixtures,
         derived.pathGrid,
@@ -1508,6 +1569,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         : createInitialCareerStats(),
       unlockedAchievements: [...(saveData.unlockedAchievements ?? [])],
       claimedAchievements: [...(saveData.claimedAchievements ?? [])],
+      dailyLogin: saveData.dailyLogin
+        ? {
+            ...saveData.dailyLogin,
+            claimedMilestones: [...saveData.dailyLogin.claimedMilestones],
+          }
+        : createInitialDailyLoginState(),
       achievementToasts: [],
       gameMinutes:
         restoredPhase === 'DAY_SUMMARY'
@@ -4479,6 +4546,165 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     saveGameToStorage(get());
   },
 
+  claimDailyReward: (todayOverride) => {
+    const state = get();
+    const todayKey = todayOverride ?? getLocalDateKey();
+    const evaluation = evaluateDailyLoginStatus(state.dailyLogin, todayKey);
+    if (!evaluation.canClaimToday) return null;
+
+    const claimedDay = evaluation.nextClaimDay;
+    const reward = getDailyRewardForDay(claimedDay);
+
+    let nextShields = state.dailyLogin.freezeShields;
+    if (evaluation.willConsumeShield) {
+      nextShields = Math.max(0, nextShields - 1);
+    }
+    let shieldGranted = false;
+    if (reward.grantsShield && nextShields < MAX_FREEZE_SHIELDS) {
+      nextShields = Math.min(MAX_FREEZE_SHIELDS, nextShields + 1);
+      shieldGranted = true;
+    }
+
+    let cashGained = reward.cash;
+    let xpGained = reward.xp;
+    let unlockedSkinId: CatSkinId | null = null;
+    let fallbackUsed = false;
+    const nextUnlockedSkins = [...state.unlockedCatSkins];
+
+    if (reward.isWeeklySkinReward) {
+      const picked = pickFreeRewardCatSkin(nextUnlockedSkins);
+      if (picked) {
+        unlockedSkinId = picked;
+        nextUnlockedSkins.push(picked);
+      } else {
+        fallbackUsed = true;
+        cashGained += reward.fallbackCash;
+        xpGained += reward.fallbackXp;
+      }
+    }
+
+    let grantedMilestone: DailyMilestoneBonus | null = null;
+    const nextClaimedMilestones = [...state.dailyLogin.claimedMilestones];
+    if (reward.milestone && !nextClaimedMilestones.includes(reward.milestone.day)) {
+      grantedMilestone = reward.milestone;
+      cashGained += reward.milestone.cash;
+      xpGained += reward.milestone.xp;
+      nextClaimedMilestones.push(reward.milestone.day);
+      nextClaimedMilestones.sort((a, b) => a - b);
+    }
+
+    const nextInventory: InventoryMap = { ...state.inventory };
+    const ingredientsAdded: Partial<Record<IngredientId, number>> = {};
+    if (reward.ingredients) {
+      for (const [k, qty] of Object.entries(reward.ingredients)) {
+        const id = k as IngredientId;
+        const add = qty ?? 0;
+        if (add > 0) {
+          nextInventory[id] = (nextInventory[id] ?? 0) + add;
+          ingredientsAdded[id] = add;
+        }
+      }
+    }
+
+    const nextDrinkInventory: DrinkInventoryMap = { ...state.drinkInventory };
+    const drinksAdded: Partial<Record<DrinkId, number>> = {};
+    if (reward.drinks) {
+      for (const [k, qty] of Object.entries(reward.drinks)) {
+        const id = k as DrinkId;
+        const add = qty ?? 0;
+        if (add > 0) {
+          nextDrinkInventory[id] = (nextDrinkInventory[id] ?? 0) + add;
+          drinksAdded[id] = add;
+        }
+      }
+    }
+
+    const prog = applyProgressionPatch(
+      {
+        ownerLevel: state.ownerLevel,
+        ownerXp: state.ownerXp,
+        cash: state.cash + cashGained,
+        inventory: nextInventory,
+        giftInventory: state.giftInventory,
+        dailyQuests: state.dailyQuests,
+        burntPorkToday: state.burntPorkToday,
+        careerStats: state.careerStats,
+        unlockedAchievements: state.unlockedAchievements,
+        achievementToasts: state.achievementToasts,
+        pendingLevelUpRewards: state.pendingLevelUpRewards,
+      },
+      {
+        xpGained,
+        currentCash: state.cash + cashGained,
+      },
+    );
+
+    const nextDailyLogin: DailyLoginState = {
+      currentStreak: claimedDay,
+      bestStreak: Math.max(state.dailyLogin.bestStreak, claimedDay),
+      totalClaimedDays: state.dailyLogin.totalClaimedDays + 1,
+      lastClaimDate: todayKey,
+      freezeShields: nextShields,
+      claimedMilestones: nextClaimedMilestones,
+    };
+
+    const skinName = unlockedSkinId ? CAT_SKIN_MAP[unlockedSkinId]?.name : null;
+    const rewardParts: string[] = [];
+    if (cashGained > 0) rewardParts.push(`+${formatVND(cashGained)}`);
+    if (xpGained > 0) rewardParts.push(`+${xpGained} XP`);
+    if (skinName) rewardParts.push(`Mèo ${skinName}`);
+    if (Object.keys(ingredientsAdded).length > 0) rewardParts.push('Gói nguyên liệu');
+    if (shieldGranted) rewardParts.push('+1 🛡️ Khiên');
+
+    const shieldPrefix = evaluation.shieldSavedStreak
+      ? `🛡️ Khiên cứu chuỗi ${evaluation.shieldSavedStreak} ngày! `
+      : '';
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: prog.cash,
+      inventory: prog.inventory,
+      drinkInventory: nextDrinkInventory,
+      giftInventory: prog.giftInventory,
+      ownerLevel: prog.ownerLevel,
+      ownerXp: prog.ownerXp,
+      dailyQuests: prog.dailyQuests,
+      careerStats: prog.careerStats,
+      unlockedAchievements: prog.unlockedAchievements,
+      achievementToasts: prog.achievementToasts,
+      pendingLevelUpRewards: prog.pendingLevelUpRewards,
+      unlockedCatSkins: nextUnlockedSkins,
+      dailyLogin: nextDailyLogin,
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `${shieldPrefix}Điểm danh Ngày ${claimedDay}: ${rewardParts.join(' · ')}!`,
+      },
+    });
+
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+
+    return {
+      claimedDay,
+      weekNumber: reward.weekNumber,
+      multiplier: reward.multiplier,
+      cashGained,
+      xpGained,
+      ingredientsAdded,
+      drinksAdded,
+      unlockedSkinId,
+      fallbackUsed,
+      shieldConsumed: evaluation.willConsumeShield,
+      shieldSavedStreak: evaluation.shieldSavedStreak,
+      shieldGranted,
+      milestone: grantedMilestone,
+      newStreak: nextDailyLogin.currentStreak,
+      bestStreak: nextDailyLogin.bestStreak,
+      freezeShields: nextDailyLogin.freezeShields,
+    };
+  },
+
   dismissLevelUpModal: () => {
     set({ pendingLevelUpRewards: [] });
   },
@@ -4666,6 +4892,144 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         tone: 'success',
         message: `Đã đổi ngoại trang nhân viên thành ${def.name}!`,
       },
+    });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+  },
+
+  unlockOutfit: (outfitId) => {
+    const state = get();
+    const def = CAT_OUTFIT_MAP[outfitId];
+    if (!def) return false;
+    if (state.unlockedOutfits.includes(outfitId)) return true;
+
+    if (state.cash < def.price) {
+      soundEngine.playError();
+      set({
+        feedback: {
+          id: nextFeedbackId++,
+          tone: 'error',
+          message: `Chưa đủ vốn mua ${def.name} (cần ${formatVND(def.price)}).`,
+        },
+      });
+      return false;
+    }
+
+    soundEngine.playUpgradeOrSummary();
+    set({
+      cash: state.cash - def.price,
+      unlockedOutfits: [...state.unlockedOutfits, outfitId],
+      feedback: {
+        id: nextFeedbackId++,
+        tone: 'success',
+        message: `Đã mở khóa ${def.emoji} ${def.name}!`,
+      },
+    });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+    return true;
+  },
+
+  equipOutfit: (targetId, slot, outfitId) => {
+    const state = get();
+    if (outfitId !== null) {
+      const def = CAT_OUTFIT_MAP[outfitId];
+      if (!def || def.slot !== slot) return;
+      if (!state.unlockedOutfits.includes(outfitId)) {
+        soundEngine.playError();
+        return;
+      }
+    }
+
+    soundEngine.playPop(660);
+
+    if (targetId === 'owner') {
+      const nextOwnerOutfit: EquippedCatOutfit = {
+        ...state.ownerOutfit,
+        [slot]: outfitId,
+      };
+      set({
+        ownerOutfit: nextOwnerOutfit,
+        ownerCat: {
+          ...state.ownerCat,
+          happyTimer: 1.4,
+        },
+      });
+      saveGameToStorage(get());
+      void get().syncCloudNow();
+      return;
+    }
+
+    const exists = state.staff.some((s) => s.id === targetId);
+    if (!exists) return;
+    const nextStaff = state.staff.map((s) =>
+      s.id === targetId
+        ? {
+            ...s,
+            outfit: {
+              ...(s.outfit ?? createEmptyEquippedOutfit()),
+              [slot]: outfitId,
+            },
+            happyTimer: 1.4,
+          }
+        : s,
+    );
+    set({
+      staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
+    });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+  },
+
+  clearOutfit: (targetId) => {
+    const state = get();
+    const empty = createEmptyEquippedOutfit();
+    soundEngine.playPop(500);
+
+    if (targetId === 'owner') {
+      set({ ownerOutfit: empty });
+      saveGameToStorage(get());
+      void get().syncCloudNow();
+      return;
+    }
+
+    const exists = state.staff.some((s) => s.id === targetId);
+    if (!exists) return;
+    const nextStaff = state.staff.map((s) =>
+      s.id === targetId ? { ...s, outfit: empty } : s,
+    );
+    set({
+      staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
+    });
+    saveGameToStorage(get());
+    void get().syncCloudNow();
+  },
+
+  randomizeOutfit: (targetId) => {
+    const state = get();
+    const picked = pickRandomEquippedOutfit(state.unlockedOutfits);
+    soundEngine.playPop(720);
+
+    if (targetId === 'owner') {
+      set({
+        ownerOutfit: picked,
+        ownerCat: { ...state.ownerCat, happyTimer: 1.6 },
+      });
+      saveGameToStorage(get());
+      void get().syncCloudNow();
+      return;
+    }
+
+    const exists = state.staff.some((s) => s.id === targetId);
+    if (!exists) return;
+    const nextStaff = state.staff.map((s) =>
+      s.id === targetId ? { ...s, outfit: picked, happyTimer: 1.6 } : s,
+    );
+    set({
+      staff: nextStaff,
+      branches: snapshotActiveBranch(state, { staff: nextStaff }),
     });
     saveGameToStorage(get());
     void get().syncCloudNow();
