@@ -112,6 +112,11 @@ export interface StaffMemberEntity {
   carryingDrink: DrinkId | null;
   workProgress: number; // 0..1 action progress bar
   happyTimer: number;
+  loveTimer: number;
+  petBounce: number;
+  idleSleepTimer: number;
+  bubbleText: string | null;
+  bubbleTimer: number;
   path: GridPoint[];
   pathIndex: number;
   actionCooldown: number;
@@ -206,6 +211,11 @@ export function getStaffHomePositions(params: {
       carryingDrink: null,
       workProgress: 0,
       happyTimer: 0,
+      loveTimer: 0,
+      petBounce: 0,
+      idleSleepTimer: 0,
+      bubbleText: null,
+      bubbleTimer: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.4,
@@ -253,10 +263,25 @@ export interface OwnerCatEntity {
   waitTimer: number;
   actionAnimTimer: number;
   happyTimer: number;
+  loveTimer: number;
+  petBounce: number;
+  idleSleepTimer: number;
+  bubbleText: string | null;
+  bubbleTimer: number;
   carryingItems: MenuItemId[] | null;
   carryingDrink: DrinkId | null;
   pendingCleanTableId: string | null;
 }
+
+export const CAT_PET_LINES: string[] = [
+  'Meow~ thích quá!',
+  'Ráng lên chủ quán ơi~',
+  'Sườn thơm xỉu lun!',
+  'Gãi cằm nữa đi~',
+  'Yaha! Ngon bá cháy!',
+  'Meow~ ấm áp ghê!',
+  'Cơm tấm số 1 lun~',
+];
 
 export const FAT_DOG_BARK_LINES: string[] = [
   'Quán này bao ngon!',
@@ -310,6 +335,11 @@ export function createInitialOwnerCat(params: {
     waitTimer: 0.6,
     actionAnimTimer: 0,
     happyTimer: 0,
+    loveTimer: 0,
+    petBounce: 0,
+    idleSleepTimer: 0,
+    bubbleText: null,
+    bubbleTimer: 0,
     carryingItems: null,
     carryingDrink: null,
     pendingCleanTableId: null,

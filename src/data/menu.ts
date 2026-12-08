@@ -467,9 +467,17 @@ export function getActivePeakPeriod(totalMinutes: number): string | null {
 
 export type CustomerGroup = 'regular' | 'office' | 'shipper' | 'reviewer';
 
+export type CustomerOutfitStyle =
+  | 'aodai'
+  | 'tshirt'
+  | 'nonla'
+  | 'shipper'
+  | 'reviewer';
+
 export interface CustomerPersona {
   name: string;
   group: CustomerGroup;
+  outfitStyle?: CustomerOutfitStyle;
   shirtColor: string;
   hairColor: string;
   skinColor: string;
@@ -482,10 +490,11 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Anh Minh',
     group: 'office',
-    shirtColor: '#2E6F95',
-    hairColor: '#241C18',
-    skinColor: '#F2C9A5',
-    accentColor: '#1E4C68',
+    outfitStyle: 'tshirt',
+    shirtColor: '#BAE6FD',
+    hairColor: '#3B2B24',
+    skinColor: '#FCE5CD',
+    accentColor: '#7DD3FC',
     roleTag: 'Dân văn phòng',
     saigonLines: [
       'Làm lẹ giùm anh sắp vô họp rồi nha!',
@@ -496,11 +505,12 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Chị Thảo',
     group: 'office',
-    shirtColor: '#C45B6E',
-    hairColor: '#2D201B',
-    skinColor: '#F6D2B2',
-    accentColor: '#91384A',
-    roleTag: 'Dân văn phòng',
+    outfitStyle: 'aodai',
+    shirtColor: '#FFFDF7',
+    hairColor: '#3A2821',
+    skinColor: '#FDE8D4',
+    accentColor: '#F9A8D4',
+    roleTag: 'Áo dài văn phòng',
     saigonLines: [
       'Sáng nay chị ghé ăn sớm cho kịp giờ làm!',
       'Cho chị thêm chén canh khổ qua cho mát ruột nha!',
@@ -510,11 +520,12 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Chú Hùng',
     group: 'regular',
-    shirtColor: '#4E7D54',
-    hairColor: '#5B5956',
-    skinColor: '#E5B78E',
-    accentColor: '#2F5535',
-    roleTag: 'Khách bình dân',
+    outfitStyle: 'tshirt',
+    shirtColor: '#A7F3D0',
+    hairColor: '#5C534E',
+    skinColor: '#F6D7B8',
+    accentColor: '#6EE7B7',
+    roleTag: 'Khách quen',
     saigonLines: [
       'Chú chạy xe từ sáng tới giờ, cho dĩa cơm nóng hổi nha con!',
       'Cơm tấm Sài Gòn ăn hoài không ngán luôn đó!',
@@ -524,11 +535,12 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Bạn Vy',
     group: 'regular',
-    shirtColor: '#D98E32',
-    hairColor: '#2A1D16',
-    skinColor: '#F5CEAC',
-    accentColor: '#A66318',
-    roleTag: 'Khách bình dân',
+    outfitStyle: 'tshirt',
+    shirtColor: '#FEF08A',
+    hairColor: '#3E2B22',
+    skinColor: '#FDE7D2',
+    accentColor: '#FDE047',
+    roleTag: 'Sinh viên',
     saigonLines: [
       'Cô ơi cho con dĩa cơm tấm sinh viên chất lượng nha!',
       'Quán mình decor dễ thương quá trời luôn!',
@@ -538,11 +550,12 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Cô Lan',
     group: 'regular',
-    shirtColor: '#6C5A8E',
-    hairColor: '#484340',
-    skinColor: '#ECC19B',
-    accentColor: '#493B66',
-    roleTag: 'Khách bình dân',
+    outfitStyle: 'nonla',
+    shirtColor: '#F5E1FD',
+    hairColor: '#4E443F',
+    skinColor: '#F8DCBF',
+    accentColor: '#D8B4FE',
+    roleTag: 'Khách hẻm quen',
     saigonLines: [
       'Sáng nào cô cũng ghé ủng hộ quán hẻm mình hết á!',
       'Làm vừa ăn thôi con, nhớ chan xíu mỡ hành nghen!',
@@ -552,10 +565,11 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Tài xế Tuấn',
     group: 'shipper',
-    shirtColor: '#16A34A',
-    hairColor: '#1E1916',
-    skinColor: '#EBBF98',
-    accentColor: '#14532D',
+    outfitStyle: 'shipper',
+    shirtColor: '#86EFAC',
+    hairColor: '#352822',
+    skinColor: '#F6D8BA',
+    accentColor: '#4ADE80',
     roleTag: 'Shipper công nghệ',
     saigonLines: [
       'Đơn app nổ tới tấp, quán ra món lẹ giùm em nha!',
@@ -566,10 +580,11 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Shipper Hoàng',
     group: 'shipper',
-    shirtColor: '#EA580C',
-    hairColor: '#241C18',
-    skinColor: '#F0C5A0',
-    accentColor: '#9A3412',
+    outfitStyle: 'shipper',
+    shirtColor: '#FDBA74',
+    hairColor: '#382A22',
+    skinColor: '#F8DCC0',
+    accentColor: '#FB923C',
     roleTag: 'Shipper công nghệ',
     saigonLines: [
       'Mưa gió đơn app nhiều lắm, quán lên hộp nhanh giúp em!',
@@ -580,10 +595,11 @@ export const CUSTOMER_PERSONAS: CustomerPersona[] = [
   {
     name: 'Food Reviewer Bảo Ngọc',
     group: 'reviewer',
-    shirtColor: '#DB2777',
-    hairColor: '#2D1A18',
-    skinColor: '#FAD8BC',
-    accentColor: '#831843',
+    outfitStyle: 'reviewer',
+    shirtColor: '#FBCFE8',
+    hairColor: '#3B2322',
+    skinColor: '#FEECE0',
+    accentColor: '#F472B6',
     roleTag: 'Food Reviewer',
     saigonLines: [
       'Hello mọi người, hôm nay mình review Cơm Tấm Sài Gòn trứ danh đây!',

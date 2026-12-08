@@ -109,6 +109,7 @@ import {
   validateLayout,
 } from '../engine/pathfinding';
 import {
+  CAT_PET_LINES,
   FAT_DOG_BARK_LINES,
   FatDogEntity,
   LegacyStaffRole,
@@ -221,7 +222,7 @@ export interface Particle {
   life: number;
   maxLife: number;
   color: string;
-  kind: 'smoke' | 'spark' | 'star' | 'ash' | 'heart';
+  kind: 'smoke' | 'spark' | 'star' | 'ash' | 'heart' | 'petal';
 }
 
 export interface DayStats {
@@ -441,6 +442,7 @@ export interface GameStoreState {
   dismissLevelUpModal: () => void;
   dismissAchievementToast: (toastId: string) => void;
   petFatDog: () => void;
+  petCat: (targetId: 'owner-cat' | string) => void;
   unlockCatSkin: (skinId: string) => boolean;
   equipCatSkin: (targetId: 'owner' | string, skinId: string) => void;
   setShopName: (name: string) => void;
@@ -2793,6 +2795,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       carryingDrink: null,
       workProgress: 0,
       happyTimer: 0,
+      loveTimer: 0,
+      petBounce: 0,
+      idleSleepTimer: 0,
+      bubbleText: null,
+      bubbleTimer: 0,
       path: [],
       pathIndex: 0,
       actionCooldown: 0.3,
@@ -4512,6 +4519,77 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
+  petCat: (targetId) => {
+    const state = get();
+    const quote =
+      CAT_PET_LINES[Math.floor(Math.random() * CAT_PET_LINES.length)];
+
+    if (targetId === 'owner-cat') {
+      soundEngine.playCatMeow(1.0);
+      spawnParticleBurst(
+        state.particles,
+        state.ownerCat.x,
+        state.ownerCat.y - 0.35,
+        'heart',
+        6,
+        '#FF7597',
+      );
+      spawnParticleBurst(
+        state.particles,
+        state.ownerCat.x,
+        state.ownerCat.y - 0.3,
+        'petal',
+        5,
+        '#FBCFE8',
+      );
+      set({
+        ownerCat: {
+          ...state.ownerCat,
+          loveTimer: 2.5,
+          petBounce: 1.0,
+          idleSleepTimer: 0,
+          bubbleText: quote,
+          bubbleTimer: 2.6,
+        },
+      });
+      return;
+    }
+
+    const idx = state.staff.findIndex((s) => s.id === targetId);
+    if (idx === -1) return;
+    const target = state.staff[idx];
+    soundEngine.playCatMeow(1.08 + (idx % 3) * 0.05);
+    spawnParticleBurst(
+      state.particles,
+      target.x,
+      target.y - 0.35,
+      'heart',
+      6,
+      '#FF7597',
+    );
+    spawnParticleBurst(
+      state.particles,
+      target.x,
+      target.y - 0.3,
+      'petal',
+      5,
+      '#FBCFE8',
+    );
+    const nextStaff = state.staff.map((m, i) =>
+      i === idx
+        ? {
+            ...m,
+            loveTimer: 2.5,
+            petBounce: 1.0,
+            idleSleepTimer: 0,
+            bubbleText: quote,
+            bubbleTimer: 2.6,
+          }
+        : m,
+    );
+    set({ staff: nextStaff });
+  },
+
   unlockCatSkin: (skinId) => {
     const state = get();
     if (!(skinId in CAT_SKIN_MAP)) return false;
@@ -4809,6 +4887,58 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
       if (cat.happyTimer > 0) {
         cat.happyTimer = Math.max(0, cat.happyTimer - rawDt);
+      }
+      if (cat.loveTimer > 0) {
+        cat.loveTimer = Math.max(0, cat.loveTimer - rawDt);
+      }
+      if (cat.petBounce > 0) {
+        cat.petBounce = Math.max(0, cat.petBounce - rawDt * 2.1);
+      }
+      if (cat.bubbleTimer > 0) {
+        cat.bubbleTimer = Math.max(0, cat.bubbleTimer - rawDt);
+        if (cat.bubbleTimer <= 0) {
+          cat.bubbleText = null;
+        }
+      }
+      const hasWaitingCustomers = state.customers.some(
+        (c) => c.status === 'seated' && !c.inDelivery,
+      );
+      if (
+        !hasWaitingCustomers &&
+        cat.task === 'PATROL' &&
+        cat.pathIndex >= cat.path.length &&
+        cat.loveTimer <= 0 &&
+        cat.happyTimer <= 0
+      ) {
+        cat.idleSleepTimer += rawDt;
+      } else {
+        cat.idleSleepTimer = 0;
+      }
+
+      for (const sm of state.staff) {
+        if (sm.loveTimer > 0) {
+          sm.loveTimer = Math.max(0, sm.loveTimer - rawDt);
+        }
+        if (sm.petBounce > 0) {
+          sm.petBounce = Math.max(0, sm.petBounce - rawDt * 2.1);
+        }
+        if (sm.bubbleTimer > 0) {
+          sm.bubbleTimer = Math.max(0, sm.bubbleTimer - rawDt);
+          if (sm.bubbleTimer <= 0) {
+            sm.bubbleText = null;
+          }
+        }
+        const staffIdle =
+          sm.fsmState === 'IDLE' &&
+          sm.pathIndex >= sm.path.length &&
+          !hasWaitingCustomers &&
+          sm.loveTimer <= 0 &&
+          sm.happyTimer <= 0;
+        if (staffIdle) {
+          sm.idleSleepTimer += rawDt;
+        } else {
+          sm.idleSleepTimer = 0;
+        }
       }
       const catTarget = cat.path[cat.pathIndex];
       if (catTarget) {

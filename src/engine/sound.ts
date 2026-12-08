@@ -7,6 +7,7 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastAboutToBurnAt = 0;
+  private lastMeowAt = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -410,6 +411,72 @@ class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.12);
     });
+  }
+
+  /** Soft cozy "Meow~" purr-chirp when petting a Chiikawa cat, with gentle cooldown */
+  public playCatMeow(pitchScale = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (perfNow - this.lastMeowAt < 250) return;
+    this.lastMeowAt = perfNow;
+
+    const now = ctx.currentTime;
+    const dur = 0.34;
+
+    const mainOsc = ctx.createOscillator();
+    const subOsc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    mainOsc.type = 'triangle';
+    subOsc.type = 'sine';
+
+    const fStart = 520 * pitchScale;
+    const fPeak = 810 * pitchScale;
+    const fEnd = 575 * pitchScale;
+
+    mainOsc.frequency.setValueAtTime(fStart, now);
+    mainOsc.frequency.exponentialRampToValueAtTime(fPeak, now + 0.11);
+    mainOsc.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+
+    subOsc.frequency.setValueAtTime(fStart * 2, now);
+    subOsc.frequency.exponentialRampToValueAtTime(fPeak * 2, now + 0.11);
+    subOsc.frequency.exponentialRampToValueAtTime(fEnd * 2, now + dur);
+
+    // Gentle purr vibrato
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(7.5, now);
+    lfoGain.gain.setValueAtTime(14 * pitchScale, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(mainOsc.frequency);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1950, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const subMix = ctx.createGain();
+    subMix.gain.setValueAtTime(0.28, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.115, now + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    mainOsc.connect(filter);
+    subOsc.connect(subMix);
+    subMix.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    lfo.start(now);
+    mainOsc.start(now);
+    subOsc.start(now);
+    lfo.stop(now + dur + 0.02);
+    mainOsc.stop(now + dur + 0.02);
+    subOsc.stop(now + dur + 0.02);
   }
 }
 

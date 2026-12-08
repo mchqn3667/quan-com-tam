@@ -175,7 +175,10 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
     }
 
     buildHover = { gx: -1, gy: -1, hoveredItemId: null };
-    if (state.phase !== 'PLAYING') {
+    const canInteractShop =
+      state.phase === 'PLAYING' ||
+      (state.phase === 'MORNING_PREP' && !state.buildMode);
+    if (!canInteractShop) {
       hoverTarget = { kind: null, id: null };
       canvas.style.cursor = 'default';
       return;
@@ -253,9 +256,21 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       return;
     }
 
-    if (state.phase !== 'PLAYING') return;
+    const canInteractShop =
+      state.phase === 'PLAYING' ||
+      (state.phase === 'MORNING_PREP' && !state.buildMode);
+    if (!canInteractShop) return;
     const { gx, gy } = getGridCoords(e.clientX, e.clientY);
     const hit = hitTestShop(state, gx, gy, getMobileHitPaddingGrid(e));
+
+    if (state.phase === 'MORNING_PREP') {
+      if (hit.kind === 'cat' && hit.id) {
+        state.petCat(hit.id);
+      } else if (hit.kind === 'dog') {
+        state.petFatDog();
+      }
+      return;
+    }
 
     if (hit.kind === 'customer' && hit.id) {
       if (
@@ -273,6 +288,8 @@ export function startCanvasEngine(canvas: HTMLCanvasElement): CanvasEngineContro
       state.interactGrill(hit.id);
     } else if (hit.kind === 'trash') {
       state.clearAllBurntGrills();
+    } else if (hit.kind === 'cat' && hit.id) {
+      state.petCat(hit.id);
     } else if (hit.kind === 'dog') {
       state.petFatDog();
     }
